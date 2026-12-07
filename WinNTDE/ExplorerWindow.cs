@@ -23,7 +23,8 @@ namespace WinNTDE
         private readonly Button back, forward, up, cut, copy, paste, delete, rename, sysMenu, emptyBin;
         private readonly ContextMenu folderMenu, recycleMenu;
         private FileSystemWatcher watcher;
-        private int historyIndex = -1, request;
+        private int historyIndex = -1;
+        private volatile int request;
         private string folder;
         private bool pending, fileOperation;
         private FileEntry[] dragItems;
@@ -133,7 +134,12 @@ namespace WinNTDE
 
             PreviewKeyDown += HandleKeys;
             PreviewTextInput += HandleNameInput;
-            refresh.Tick += (s, e) => { refresh.Stop(); Reload(); };
+            refresh.Tick += (s, e) =>
+            {
+                if (pending || fileOperation) return;
+                refresh.Stop();
+                Reload();
+            };
             RecycleBin.Changed += RecycleBinChanged;
             Closed += (s, e) =>
             {
@@ -264,6 +270,7 @@ namespace WinNTDE
         private void LoadFolder(string path, int index, string selectPath = null)
         {
             if (fileOperation) return;
+            CrashLog.LastFolder = path;
             dragItems = null;
             int generation = ++request;
             bool thumbnails = app.Preferences.Thumbnails;
@@ -276,10 +283,12 @@ namespace WinNTDE
             {
                 try
                 {
+                    if (generation != request) return;
                     var source = recycle ? RecycleBin.Read(details) : DesktopFiles.ReadFolder(path, thumbnails, details);
-                    var entries = source
+                    var entries = source.TakeWhile(item => generation == request)
                         .OrderByDescending(item => item.IsFolder)
                         .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+                    if (generation != request) return;
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
                         if (generation != request) return;
@@ -297,10 +306,10 @@ namespace WinNTDE
                         files.ScrollIntoView(renamed);
                     }));
                 }
-                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
-                    error is System.Security.SecurityException || error is ArgumentException ||
-                    error is System.Runtime.InteropServices.COMException || error is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+                catch (Exception error) when (DesktopFiles.IsOperationError(error) ||
+                    error is Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
                 {
+                    if (generation != request) return;
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
                         if (generation != request) return;
@@ -349,6 +358,7 @@ namespace WinNTDE
 
         private void WatchFolder(string path)
         {
+            refresh.Stop();
             if (watcher != null) watcher.Dispose();
             watcher = null;
             if (path == null) return;
@@ -357,28 +367,30 @@ namespace WinNTDE
                 watcher = new FileSystemWatcher(path);
                 watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
                     NotifyFilters.Attributes | NotifyFilters.LastWrite | NotifyFilters.Size;
-                watcher.Changed += QueueRefresh;
-                watcher.Created += QueueRefresh;
-                watcher.Deleted += QueueRefresh;
-                watcher.Renamed += QueueRefresh;
-                watcher.Error += (s, e) => QueueRefresh(s, null);
+                int refreshQueued = 0;
+                FileSystemEventHandler changed = (sender, e) =>
+                {
+                    if (Interlocked.Exchange(ref refreshQueued, 1) != 0) return;
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        Interlocked.Exchange(ref refreshQueued, 0);
+                        if (!ReferenceEquals(watcher, sender)) return;
+                        refresh.Stop();
+                        refresh.Start();
+                    }));
+                };
+                watcher.Changed += changed;
+                watcher.Created += changed;
+                watcher.Deleted += changed;
+                watcher.Renamed += (sender, e) => changed(sender, e);
+                watcher.Error += (sender, e) => changed(sender, null);
                 watcher.EnableRaisingEvents = true;
             }
-            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException)
+            catch (Exception error) when (DesktopFiles.IsOperationError(error))
             {
                 if (watcher != null) watcher.Dispose();
                 watcher = null;
             }
-        }
-
-        private void QueueRefresh(object sender, FileSystemEventArgs e)
-        {
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (!ReferenceEquals(watcher, sender)) return;
-                refresh.Stop();
-                refresh.Start();
-            }));
         }
 
         private void UpdateStatus()

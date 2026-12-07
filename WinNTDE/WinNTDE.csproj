@@ -117,6 +117,7 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="DesktopFiles.cs" />
+    <Compile Include="CrashLog.cs" />
     <Compile Include="AudioDevices.cs" />
     <Compile Include="ExplorerWindow.cs" />
     <Compile Include="LegacyVolume.cs" />

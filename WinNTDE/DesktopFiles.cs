@@ -262,7 +262,7 @@ namespace WinNTDE
             worker.Start();
         }
 
-        private static bool IsOperationError(Exception error)
+        internal static bool IsOperationError(Exception error)
         {
             return error is IOException || error is UnauthorizedAccessException ||
                 error is Win32Exception || error is ExternalException || error is ArgumentException ||

@@ -21,6 +21,12 @@ namespace WinNTDE
         internal bool IsShell { get; private set; }
         internal WindowsUpdates Updates { get; } = new WindowsUpdates();
 
+        public App()
+        {
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => CrashLog.Write("AppDomain", e.ExceptionObject);
+            DispatcherUnhandledException += (s, e) => CrashLog.Write("WPF dispatcher", e.Exception);
+        }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
