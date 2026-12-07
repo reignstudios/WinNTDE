@@ -26,7 +26,7 @@ namespace WinNTDE
         private int historyIndex = -1;
         private volatile int request;
         private string folder;
-        private bool pending, fileOperation;
+        private bool pending, fileOperation, shellOperation, closed;
         private FileEntry[] dragItems;
         private Point dragOrigin;
         private bool InRecycleBin { get { return folder == RecycleBin.Location; } }
@@ -143,6 +143,7 @@ namespace WinNTDE
             RecycleBin.Changed += RecycleBinChanged;
             Closed += (s, e) =>
             {
+                closed = true;
                 request++;
                 refresh.Stop();
                 if (watcher != null) watcher.Dispose();
@@ -406,18 +407,23 @@ namespace WinNTDE
             bool ready = folder != null && !pending && !fileOperation;
             cut.Visibility = copy.Visibility = paste.Visibility = delete.Visibility = rename.Visibility = sysMenu.Visibility =
                 InRecycleBin ? Visibility.Collapsed : Visibility.Visible;
-            cut.IsEnabled = copy.IsEnabled = delete.IsEnabled = ready && !InRecycleBin && files.SelectedItems.Count != 0;
-            rename.IsEnabled = ready && !InRecycleBin && files.SelectedItems.Count == 1;
-            paste.IsEnabled = sysMenu.IsEnabled = ready && !InRecycleBin;
+            cut.IsEnabled = copy.IsEnabled = ready && !InRecycleBin && files.SelectedItems.Count != 0;
+            delete.IsEnabled = cut.IsEnabled && !shellOperation;
+            rename.IsEnabled = ready && !shellOperation && !InRecycleBin && files.SelectedItems.Count == 1;
+            sysMenu.IsEnabled = ready && !InRecycleBin;
+            paste.IsEnabled = sysMenu.IsEnabled && !shellOperation;
             emptyBin.Visibility = InRecycleBin ? Visibility.Visible : Visibility.Collapsed;
-            emptyBin.IsEnabled = ready && InRecycleBin && files.Items.Count != 0;
+            emptyBin.IsEnabled = ready && !shellOperation && InRecycleBin && files.Items.Count != 0;
         }
 
         private void RecycleBinChanged(object sender, EventArgs e)
         {
-            if (!InRecycleBin || fileOperation) return;
-            refresh.Stop();
-            refresh.Start();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (closed || !InRecycleBin) return;
+                refresh.Stop();
+                refresh.Start();
+            }));
         }
 
         private FileEntry[] Selection() { return files.SelectedItems.Cast<FileEntry>().ToArray(); }
@@ -478,9 +484,25 @@ namespace WinNTDE
 
         private void Paste()
         {
-            if (folder == null || pending || fileOperation || InRecycleBin) return;
-            DesktopFiles.Try(this, () => DesktopFiles.Paste(this, folder));
-            Reload();
+            if (folder == null || pending || fileOperation || shellOperation || InRecycleBin) return;
+            string destination = folder;
+            uint sequence = DesktopFiles.GetClipboardSequenceNumber();
+            RunShellOperation(() => DesktopFiles.Paste(destination, sequence));
+        }
+
+        private void RunShellOperation(Action operation)
+        {
+            string operationFolder = folder;
+            shellOperation = true;
+            UpdateCommands();
+            DesktopFiles.LaunchAsync(this, operation, () =>
+            {
+                if (closed) return;
+                shellOperation = false;
+                UpdateCommands();
+                if (string.Equals(folder, operationFolder, StringComparison.OrdinalIgnoreCase))
+                    refresh.Start();
+            });
         }
 
         private void ShowFileMenu()
@@ -508,13 +530,13 @@ namespace WinNTDE
         private void OpenSystemMenu()
         {
             if (folder == null || InRecycleBin || pending || fileOperation) return;
-            if (!ShellFileMenu.ShowFolderBackground(this, folder, sysMenu))
+            if (!ShellFileMenu.ShowFolderBackground(this, folder, sysMenu, Paste))
                 MessageBox.Show(this, "Windows could not open this folder’s system menu.", "Sys-Menu", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         private void DeleteSelection(bool permanent)
         {
-            if (pending || fileOperation || InRecycleBin) return;
+            if (pending || fileOperation || shellOperation || InRecycleBin) return;
             var selection = Selection();
             if (selection.Length == 0) return;
 
@@ -522,15 +544,15 @@ namespace WinNTDE
             var paths = selection.Select(item => item.Path).ToArray();
             if (permanent)
                 ConfirmDeletion("Permanently delete", "Permanently delete " + subject + "? This action cannot be undone.",
-                    "Delete permanently", () => DesktopFiles.Delete(this, paths));
+                    "Delete permanently", () => DesktopFiles.Delete(paths));
             else
                 ConfirmDeletion("Move to Recycle Bin", "Move " + subject + " to the Recycle Bin?",
-                    "Move to Recycle Bin", () => RecycleBin.MoveToBin(this, paths));
+                    "Move to Recycle Bin", () => RecycleBin.MoveToBin(paths));
         }
 
         private void RenameSelection()
         {
-            if (pending || fileOperation || InRecycleBin || files.SelectedItems.Count != 1) return;
+            if (pending || fileOperation || shellOperation || InRecycleBin || files.SelectedItems.Count != 1) return;
             var item = (FileEntry)files.SelectedItem;
             string existingName = Path.GetFileName(item.Path);
             string renamedPath = null;
@@ -576,9 +598,9 @@ namespace WinNTDE
 
         private void EmptyRecycleBin()
         {
-            if (!InRecycleBin || pending || fileOperation || files.Items.Count == 0) return;
+            if (!InRecycleBin || pending || fileOperation || shellOperation || files.Items.Count == 0) return;
             ConfirmDeletion("Empty Recycle Bin", "Permanently delete all items in the Recycle Bin? This action cannot be undone.",
-                "Empty Recycle Bin", () => RecycleBin.Empty(this));
+                "Empty Recycle Bin", RecycleBin.Empty);
         }
 
         private void ConfirmDeletion(string title, string message, string actionText, Action action)
@@ -603,13 +625,12 @@ namespace WinNTDE
             UpdateCommands();
             try
             {
-                if (prompt.ShowDialog() == true) DesktopFiles.Try(this, action);
+                if (prompt.ShowDialog() == true) RunShellOperation(action);
             }
             finally
             {
                 fileOperation = false;
                 UpdateCommands();
-                Reload();
             }
         }
 

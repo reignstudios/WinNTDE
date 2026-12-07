@@ -91,6 +91,7 @@ namespace WinNTDE
     internal static class DesktopFiles
     {
         private const string DropEffect = "Preferred DropEffect";
+        private static readonly object pasteLock = new object();
         private static readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
         internal static string Home { get { return Environment.GetFolderPath(Environment.SpecialFolder.Personal); } }
         internal static ImageSource FolderIcon { get { return FileIcon("Folder", true); } }
@@ -133,7 +134,7 @@ namespace WinNTDE
         private static extern int SHFileOperation(ref FileOperation operation);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool MoveFileEx(string source, string destination, uint flags);
-        [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+        [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
 
         internal static IEnumerable<FileEntry> ReadFolder(string path, bool thumbnails, bool details = false)
         {
@@ -244,19 +245,22 @@ namespace WinNTDE
             }
         }
 
-        internal static void LaunchAsync(Window owner, Action launch)
+        internal static void LaunchAsync(Window owner, Action launch, Action completed = null)
         {
             var dispatcher = owner.Dispatcher;
             var ownerReference = new WeakReference(owner);
             // Shell activation can block. Give each launch its own COM apartment.
             var worker = new Thread(() =>
             {
+                string message = null;
                 try { launch(); }
-                catch (Exception error) when (IsOperationError(error))
+                catch (Exception error) when (IsOperationError(error)) { message = error.Message; }
+                if (dispatcher.HasShutdownStarted || (message == null && completed == null)) return;
+                dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (dispatcher.HasShutdownStarted) return;
-                    dispatcher.BeginInvoke(new Action(() => ShowOperationError(ownerReference.Target as Window, error.Message)));
-                }
+                    if (completed != null) completed();
+                    if (message != null) ShowOperationError(ownerReference.Target as Window, message);
+                }));
             }) { IsBackground = true };
             worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
@@ -297,20 +301,24 @@ namespace WinNTDE
             Clipboard.SetDataObject(data, true);
         }
 
-        internal static void Paste(Window owner, string destination)
+        internal static void Paste(string destination, uint sequence)
         {
-            uint sequence = GetClipboardSequenceNumber();
-            IDataObject clipboard = Clipboard.GetDataObject();
-            var paths = clipboard == null ? null : clipboard.GetData(DataFormats.FileDrop) as string[];
-            if (paths == null || paths.Length == 0) return;
-            var stream = clipboard.GetData(DropEffect, false) as MemoryStream;
-            byte[] effect = stream == null ? new byte[0] : stream.ToArray();
-            bool move = effect.Length >= 4 && (BitConverter.ToInt32(effect, 0) & 2) != 0;
-            if (Transfer(new System.Windows.Interop.WindowInteropHelper(owner).Handle, paths, destination, move) &&
-                move && sequence == GetClipboardSequenceNumber()) Clipboard.Clear();
+            // A completed cut must clear its clipboard entry before another paste can use it.
+            lock (pasteLock)
+            {
+                if (sequence != GetClipboardSequenceNumber())
+                    throw new InvalidOperationException("The clipboard changed before the paste started.");
+                IDataObject clipboard = Clipboard.GetDataObject();
+                var paths = clipboard == null ? null : clipboard.GetData(DataFormats.FileDrop) as string[];
+                if (paths == null || paths.Length == 0) return;
+                var stream = clipboard.GetData(DropEffect, false) as MemoryStream;
+                byte[] effect = stream == null ? new byte[0] : stream.ToArray();
+                bool move = effect.Length >= 4 && (BitConverter.ToInt32(effect, 0) & 2) != 0;
+                if (Transfer(paths, destination, move) && move && sequence == GetClipboardSequenceNumber()) Clipboard.Clear();
+            }
         }
 
-        private static bool Transfer(IntPtr owner, string[] paths, string destination, bool move)
+        private static bool Transfer(string[] paths, string destination, bool move)
         {
             string folder = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar);
             string[] fullPaths = paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -329,7 +337,6 @@ namespace WinNTDE
                 StringComparison.OrdinalIgnoreCase));
             var operation = new FileOperation
             {
-                Owner = owner,
                 Operation = move ? 1u : 2u,
                 Source = string.Join("\0", sources) + "\0\0",
                 Destination = destination + "\0\0",
@@ -338,13 +345,12 @@ namespace WinNTDE
             return RunFileOperation(ref operation);
         }
 
-        internal static void Delete(Window owner, string[] paths, bool recycle = false)
+        internal static void Delete(string[] paths, bool recycle = false)
         {
             if (paths.Length == 0) return;
             const ushort NoConfirmation = 0x10, AllowUndo = 0x40, WarnIfPermanent = 0x4000;
             var operation = new FileOperation
             {
-                Owner = new System.Windows.Interop.WindowInteropHelper(owner).Handle,
                 Operation = 3,
                 Source = string.Join("\0", paths.Select(Path.GetFullPath)) + "\0\0",
                 Flags = recycle ? (ushort)(NoConfirmation | AllowUndo | WarnIfPermanent) : NoConfirmation

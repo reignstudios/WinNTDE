@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
 
 namespace WinNTDE
 {
@@ -68,13 +66,13 @@ namespace WinNTDE
             catch (COMException) { return new FileEntry(name, path, isFolder); }
         }
 
-        internal static void MoveToBin(Window owner, string[] paths)
+        internal static void MoveToBin(string[] paths)
         {
             try
             {
                 if (SystemSettings.WindowsVersion.Major < 6)
                 {
-                    DesktopFiles.Delete(owner, paths, true);
+                    DesktopFiles.Delete(paths, true);
                     return;
                 }
 
@@ -116,12 +114,12 @@ namespace WinNTDE
             }
         }
 
-        internal static void Empty(Window owner)
+        internal static void Empty()
         {
             try
             {
                 const uint NoConfirmation = 1, NoSound = 4;
-                Marshal.ThrowExceptionForHR(SHEmptyRecycleBin(new WindowInteropHelper(owner).Handle, null, NoConfirmation | NoSound));
+                Marshal.ThrowExceptionForHR(SHEmptyRecycleBin(IntPtr.Zero, null, NoConfirmation | NoSound));
             }
             finally { NotifyChanged(); }
         }

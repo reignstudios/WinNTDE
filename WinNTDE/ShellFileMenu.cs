@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -48,7 +49,7 @@ namespace WinNTDE
             }
         }
 
-        internal static bool ShowFolderBackground(Window window, string path, UIElement anchor)
+        internal static bool ShowFolderBackground(Window window, string path, UIElement anchor, Action paste)
         {
             IContextMenu context = null;
             try
@@ -56,7 +57,7 @@ namespace WinNTDE
                 context = CreateFolderBackgroundMenu(new WindowInteropHelper(window).Handle, path);
                 Point point = anchor.PointToScreen(new Point(0, anchor.RenderSize.Height));
                 var position = new NativeDesktop.Point { X = (int)point.X, Y = (int)point.Y };
-                return ShowMenu(window, context, path, position);
+                return ShowMenu(window, context, path, position, paste: paste);
             }
             catch (Exception error) when (IsShellMenuError(error)) { return false; }
             finally { SystemSettings.Release(context); }
@@ -87,7 +88,8 @@ namespace WinNTDE
             }
         }
 
-        private static bool ShowMenu(Window window, IContextMenu context, string directory, NativeDesktop.Point position, Action open = null)
+        private static bool ShowMenu(Window window, IContextMenu context, string directory, NativeDesktop.Point position,
+            Action open = null, Action paste = null)
         {
             if (context == null) return false;
             var hwnd = new WindowInteropHelper(window).Handle;
@@ -128,6 +130,11 @@ namespace WinNTDE
                 if (command == Open && open != null) open();
                 else if (command >= First && command <= Last)
                 {
+                    if (paste != null && IsPasteCommand(context, command - First))
+                    {
+                        paste();
+                        return true;
+                    }
                     var verb = new IntPtr(command - First);
                     var invoke = new InvokeCommand
                     {
@@ -145,6 +152,14 @@ namespace WinNTDE
                 return true;
             }
             finally { if (menu != IntPtr.Zero) DestroyMenu(menu); }
+        }
+
+        private static bool IsPasteCommand(IContextMenu context, uint command)
+        {
+            const uint VerbUnicode = 4;
+            var name = new StringBuilder(64);
+            return context.GetCommandString(new UIntPtr(command), VerbUnicode, IntPtr.Zero, name, (uint)name.Capacity) >= 0 &&
+                string.Equals(name.ToString(), "paste", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsShellMenuError(Exception error)
@@ -185,7 +200,8 @@ namespace WinNTDE
         {
             [PreserveSig] int QueryContextMenu(IntPtr menu, uint index, uint first, uint last, uint flags);
             [PreserveSig] int InvokeCommand(ref InvokeCommand info);
-            void GetCommandString();
+            [PreserveSig] int GetCommandString(UIntPtr command, uint type, IntPtr reserved,
+                [MarshalAs(UnmanagedType.LPWStr)] StringBuilder text, uint length);
         }
 
         [ComImport, Guid("000214F4-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
