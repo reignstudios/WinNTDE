@@ -671,7 +671,7 @@ namespace WinNTDE
 
         private void About()
         {
-            AddText("WinNTDE " + typeof(App).Assembly.GetName().Version.ToString(2), 17, FontWeights.SemiBold);
+            AddText("WinNTDE " + typeof(App).Assembly.GetName().Version.ToString(3), 17, FontWeights.SemiBold);
             AddText(app.IsShell ? "Desktop shell" : "Preview alongside Windows Explorer");
             var status = AddStatus();
             Run(null, status, "Reading system information…", SystemSettings.SystemSummary, summary => status.Text = summary);
