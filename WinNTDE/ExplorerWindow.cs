@@ -687,6 +687,10 @@ namespace WinNTDE
             var modifiers = Keyboard.Modifiers;
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (key == Key.F5) Reload();
+            else if (modifiers == ModifierKeys.Control && key == Key.N)
+            {
+                if (!e.IsRepeat) app.OpenExplorer(folder ?? DesktopFiles.Home);
+            }
             else if (modifiers == ModifierKeys.Control && key == Key.L) { address.Focus(); address.SelectAll(); }
             else if (modifiers == ModifierKeys.Alt && key == Key.Left) Travel(-1);
             else if (modifiers == ModifierKeys.Alt && key == Key.Right) Travel(1);

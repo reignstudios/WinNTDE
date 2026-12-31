@@ -26,6 +26,7 @@ namespace WinNTDE
         private readonly ScrollViewer body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         private StackPanel content;
         private Action refreshUpdates;
+        private Action refreshBluetooth;
         private CheckBox showIcons;
         private int pageVersion;
 
@@ -62,6 +63,7 @@ namespace WinNTDE
                 if (showIcons != null) showIcons.IsChecked = app.Preferences.ShowDesktopIcons;
             };
             app.Preferences.Changed += preferencesChanged;
+            Activated += (s, e) => refreshBluetooth?.Invoke();
             Closed += (s, e) =>
             {
                 pageVersion++;
@@ -82,6 +84,7 @@ namespace WinNTDE
             if (page == null) return;
             pageVersion++;
             refreshUpdates = null;
+            refreshBluetooth = null;
             showIcons = null;
             content = new StackPanel { Margin = new Thickness(24, 17, 24, 20) };
             body.Content = content;
@@ -675,7 +678,10 @@ namespace WinNTDE
 
         private void Bluetooth()
         {
-            var list = new ListBox { Height = 200, Margin = new Thickness(0, 0, 0, 10) };
+            var bluetooth = new CheckBox { Content = "Bluetooth", HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 10) };
+            content.Children.Add(bluetooth);
+            var list = new ListBox { Height = 195, Margin = new Thickness(0, 0, 0, 10) };
             content.Children.Add(list);
             var row = AddActions();
             var scan = MakeButton("Scan nearby devices", null);
@@ -688,14 +694,52 @@ namespace WinNTDE
                 else SystemSettings.OpenControl("bthprops.cpl");
             })));
             var status = AddStatus();
-            Action<bool> refresh = inquiry => Run(scan, status, inquiry ? "Scanning nearby devices…" : "Reading Bluetooth devices…",
-                () => Wireless.BluetoothDevices(inquiry), devices =>
+            BluetoothRadio.State state = BluetoothRadio.State.Unknown;
+            bool busy = false;
+            Action<bool, bool?> refresh = (inquiry, enabled) =>
+            {
+                if (busy) return;
+                busy = true;
+                bluetooth.IsEnabled = scan.IsEnabled = false;
+                string working = enabled.HasValue ? (enabled.Value ? "Turning on Bluetooth…" : "Turning off Bluetooth…") :
+                    inquiry ? "Scanning nearby devices…" : "Reading Bluetooth devices…";
+                Run(null, status, working, () =>
                 {
-                    list.ItemsSource = devices;
-                    if (devices.Length == 0) status.Text = "No Bluetooth devices found.";
+                    string message;
+                    var current = BluetoothRadio.Refresh(enabled, Dispatcher, out message);
+                    string[] devices = new string[0];
+                    if (current == BluetoothRadio.State.On || current == BluetoothRadio.State.Unsupported)
+                    {
+                        try { devices = Wireless.BluetoothDevices(inquiry); }
+                        catch (Win32Exception error) { if (message == null) message = error.Message; }
+                    }
+                    if (message == null)
+                    {
+                        if (current == BluetoothRadio.State.Missing) message = "No Bluetooth adapter is available.";
+                        else if (current == BluetoothRadio.State.Disabled) message = "Bluetooth is disabled by hardware or system policy.";
+                        else if (current == BluetoothRadio.State.Unknown) message = "Windows could not determine the Bluetooth state.";
+                        else if (current == BluetoothRadio.State.Off) message = "Bluetooth is off.";
+                        else if (current == BluetoothRadio.State.Unsupported) message = "Bluetooth power control requires Windows 10 or later.";
+                        else if (devices.Length == 0) message = "No Bluetooth devices found.";
+                    }
+                    return Tuple.Create(current, devices, message);
+                }, result =>
+                {
+                    state = result.Item1;
+                    list.ItemsSource = result.Item2;
+                    status.Text = result.Item3 ?? "";
+                }, () =>
+                {
+                    busy = false;
+                    bluetooth.IsChecked = state == BluetoothRadio.State.On;
+                    bluetooth.IsEnabled = state == BluetoothRadio.State.On || state == BluetoothRadio.State.Off;
+                    scan.IsEnabled = state == BluetoothRadio.State.On || state == BluetoothRadio.State.Unsupported;
                 });
-            scan.Click += (s, e) => refresh(true);
-            refresh(false);
+            };
+            bluetooth.Click += (s, e) => refresh(false, bluetooth.IsChecked == true);
+            scan.Click += (s, e) => refresh(true, null);
+            refreshBluetooth = () => refresh(false, null);
+            refreshBluetooth();
         }
 
         private void About()
