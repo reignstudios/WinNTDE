@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 namespace WinNTDE
 {
-    internal sealed class ExplorerWindow : Window
+    internal sealed partial class ExplorerWindow : Window
     {
         private readonly App app = (App)Application.Current;
         private readonly List<string> history = new List<string>();
@@ -50,7 +50,7 @@ namespace WinNTDE
             back = AddButton(navigation, "‹", "Back", () => Travel(-1));
             forward = AddButton(navigation, "›", "Forward", () => Travel(1));
             up = AddButton(navigation, "↑", "Parent folder", Up);
-            AddButton(navigation, "↻", "Refresh", Reload);
+            AddButton(navigation, "↻", "Refresh", RefreshLocation);
             System.Windows.Automation.AutomationProperties.SetName(address, "Folder path");
             address.KeyDown += (s, e) =>
             {
@@ -72,34 +72,7 @@ namespace WinNTDE
             sysMenu = AddButton(tools, "Sys-Menu", "Open the current folder’s Windows context menu", OpenSystemMenu);
             emptyBin = AddButton(tools, "Empty Recycle Bin", "Empty Recycle Bin", EmptyRecycleBin);
 
-            var side = new StackPanel { Margin = new Thickness(8) };
-            var sidebar = new ScrollViewer { Width = 148, Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            sidebar.SetResourceReference(BackgroundProperty, "Panel");
-            DockPanel.SetDock(sidebar, Dock.Left);
-            root.Children.Add(sidebar);
-
-            var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            AddPlace(side, added, "Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            AddPlace(side, added, "Documents", DesktopFiles.Home);
-            AddPlace(side, added, "Downloads", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
-            AddPlace(side, added, "Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
-            AddPlace(side, added, "Music", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
-            AddPlace(side, added, "Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
-            AddPlace(side, added, "Home", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            AddPlace(side, added, RecycleBin.DisplayName, RecycleBin.Location, false);
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                string path = drive.Name;
-                var button = AddPlace(side, added, path, path, false);
-                if (button == null) continue;
-                button.PreviewMouseRightButtonUp += (s, e) =>
-                {
-                    e.Handled = true;
-                    if (!ShellFileMenu.Show(this, new[] { path }, () => Navigate(path)))
-                        MessageBox.Show(this, "Windows could not open the system menu for " + path + ".", "Drive menu",
-                            MessageBoxButton.OK, MessageBoxImage.Warning);
-                };
-            }
+            root.Children.Add(CreateSidebar());
 
             DockPanel.SetDock(status, Dock.Bottom);
             status.SetResourceReference(ForegroundProperty, "Muted");
@@ -127,8 +100,18 @@ namespace WinNTDE
                 }
             };
             folderMenu = App.Menu();
+            var pinCurrent = new MenuItem();
+            folderMenu.Items.Add(pinCurrent);
+            folderMenu.Opened += (s, e) =>
+            {
+                string target = pending ? null : PinTarget(folder);
+                pinCurrent.Visibility = target != null ? Visibility.Visible : Visibility.Collapsed;
+                pinCurrent.Header = PinLabel(target);
+                pinCurrent.Tag = target;
+            };
+            pinCurrent.Click += (s, e) => ToggleFolderPin((string)pinCurrent.Tag);
             App.AddMenuItem(folderMenu, "Paste", Paste);
-            App.AddMenuItem(folderMenu, "Refresh", Reload);
+            App.AddMenuItem(folderMenu, "Refresh", RefreshLocation);
             recycleMenu = App.Menu();
             App.AddMenuItem(recycleMenu, "Refresh", Reload);
             files.ContextMenu = folderMenu;
@@ -165,17 +148,9 @@ namespace WinNTDE
             return button;
         }
 
-        private Button AddPlace(StackPanel side, HashSet<string> added, string title, string path, bool check = true)
-        {
-            if (string.IsNullOrEmpty(path) || (check && !Directory.Exists(path)) || !added.Add(path)) return null;
-            var button = new Button { Content = title, ToolTip = path, Margin = new Thickness(0, 0, 0, 4) };
-            button.Click += (s, e) => Navigate(path);
-            side.Children.Add(button);
-            return button;
-        }
-
         private void PreferencesChanged(object sender, EventArgs e)
         {
+            RefreshFolderPins();
             bool details = app.Preferences.Details;
             bool thumbnails = app.Preferences.Thumbnails;
             if (details == shownDetails && thumbnails == shownThumbnails) return;
@@ -527,10 +502,15 @@ namespace WinNTDE
                 binMenu.IsOpen = true;
                 return;
             }
+            var directory = selected.Length == 1 && selected[0].IsFolder ? selected[0].Path : null;
+            string target = PinTarget(directory);
+            string pinLabel = PinLabel(target);
+            Action togglePin = target == null ? null : (Action)(() => ToggleFolderPin(target));
             if (ShellFileMenu.Show(this, selected.Select(item => item.Path).ToArray(),
-                selected.Length == 1 && selected[0].IsFolder ? (Action)OpenSelected : null)) return;
+                directory != null ? (Action)OpenSelected : null, pinLabel, togglePin)) return;
             var menu = App.Menu();
             if (selected.Length == 1) App.AddMenuItem(menu, "Open", OpenSelected);
+            if (togglePin != null) App.AddMenuItem(menu, pinLabel, togglePin);
             App.AddMenuItem(menu, "Cut", () => Copy(true));
             App.AddMenuItem(menu, "Copy", () => Copy(false));
             App.AddMenuItem(menu, "Paste", Paste);
@@ -569,7 +549,24 @@ namespace WinNTDE
             string existingName = Path.GetFileName(item.Path);
             string renamedPath = null;
 
-            var prompt = new Window { Owner = this, Title = item.IsFolder ? "Rename folder" : "Rename file", Width = 420,
+            fileOperation = true;
+            UpdateCommands();
+            try
+            {
+                PromptName(item.IsFolder ? "Rename folder" : "Rename file", existingName, item.IsFolder,
+                    value => renamedPath = DesktopFiles.Rename(item, value));
+            }
+            finally
+            {
+                fileOperation = false;
+                UpdateCommands();
+                LoadFolder(folder, historyIndex, renamedPath);
+            }
+        }
+
+        private void PromptName(string title, string existingName, bool selectAll, Action<string> renameItem)
+        {
+            var prompt = new Window { Owner = this, Title = title, Width = 420,
                 SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
             NativeDesktop.ThemeWindow(prompt);
             prompt.WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -582,7 +579,7 @@ namespace WinNTDE
             var confirm = new Button { Content = "Rename", IsDefault = true, Margin = new Thickness(0, 0, 6, 0) };
             confirm.Click += (s, e) =>
             {
-                if (DesktopFiles.Try(prompt, () => renamedPath = DesktopFiles.Rename(item, name.Text)))
+                if (DesktopFiles.Try(prompt, () => renameItem(name.Text)))
                     prompt.DialogResult = true;
                 else name.Focus();
             };
@@ -593,19 +590,11 @@ namespace WinNTDE
             prompt.Loaded += (s, e) =>
             {
                 name.Focus();
-                int nameLength = item.IsFolder ? existingName.Length : Path.GetFileNameWithoutExtension(existingName).Length;
+                int nameLength = selectAll ? existingName.Length : Path.GetFileNameWithoutExtension(existingName).Length;
                 name.Select(0, nameLength == 0 ? existingName.Length : nameLength);
             };
 
-            fileOperation = true;
-            UpdateCommands();
-            try { prompt.ShowDialog(); }
-            finally
-            {
-                fileOperation = false;
-                UpdateCommands();
-                LoadFolder(folder, historyIndex, renamedPath);
-            }
+            prompt.ShowDialog();
         }
 
         private void ChangeRecycledItems(FileEntry[] selected, bool restore)
@@ -686,7 +675,7 @@ namespace WinNTDE
         {
             var modifiers = Keyboard.Modifiers;
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.F5) Reload();
+            if (key == Key.F5) { if (!e.IsRepeat) RefreshLocation(); }
             else if (modifiers == ModifierKeys.Control && key == Key.N)
             {
                 if (!e.IsRepeat) app.OpenExplorer(folder ?? DesktopFiles.Home);
