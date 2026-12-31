@@ -19,7 +19,8 @@ namespace WinNTDE
         internal static readonly TaskbarApp Run = new TaskbarApp("shell:run", "Run");
         internal readonly string Id, Name;
         private readonly string target;
-        internal bool CanPin { get { return !Id.StartsWith("process:", StringComparison.Ordinal); } }
+        internal bool CanLaunch { get { return !Id.StartsWith("process:", StringComparison.Ordinal); } }
+        internal bool CanTogglePin { get { return CanLaunch && this != Explorer; } }
         internal bool Internal { get { return Id.StartsWith("shell:", StringComparison.Ordinal); } }
 
         private TaskbarApp(string id, string name, string target = null)

@@ -83,6 +83,9 @@ namespace WinNTDE
                 if (taskbar != null) TaskbarPins = taskbar.Elements("App").Select(TaskbarApp.ReadPin)
                     .Where(pin => pin != null).GroupBy(pin => pin.Id, StringComparer.OrdinalIgnoreCase)
                     .Select(group => group.First()).ToArray();
+                // Older preferences may have File Explorer unpinned.
+                if (!IsPinned(TaskbarApp.Explorer))
+                    TaskbarPins = new[] { TaskbarApp.Explorer }.Concat(TaskbarPins).ToArray();
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

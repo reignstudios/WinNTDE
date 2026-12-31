@@ -106,7 +106,7 @@ namespace WinNTDE
             };
             button.PreviewMouseUp += (s, e) =>
             {
-                if (e.ChangedButton != MouseButton.Middle || !group.App.CanPin) return;
+                if (e.ChangedButton != MouseButton.Middle || !group.App.CanLaunch) return;
                 e.Handled = true;
                 CloseButtonPopups();
                 LaunchTask(group.App);
@@ -140,12 +140,13 @@ namespace WinNTDE
                 choice.Click += (s, e) => ActivateItem(item);
                 menu.Items.Add(choice);
             }
-            if (!windowsOnly && group.App.CanPin)
+            if (!windowsOnly && group.App.CanLaunch)
             {
                 if (group.Items.Count != 0) menu.Items.Add(new Separator());
                 App.AddMenuItem(menu, "Open " + group.App.Name, () => LaunchTask(group.App));
-                App.AddMenuItem(menu, group.Pinned ? "Unpin from taskbar" : "Pin to taskbar",
-                    () => app.ToggleTaskbarPin(this, group.App));
+                if (group.App.CanTogglePin)
+                    App.AddMenuItem(menu, group.Pinned ? "Unpin from taskbar" : "Pin to taskbar",
+                        () => app.ToggleTaskbarPin(this, group.App));
             }
             menu.IsOpen = true;
         }

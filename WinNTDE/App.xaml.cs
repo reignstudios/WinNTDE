@@ -109,6 +109,7 @@ namespace WinNTDE
 
         internal void ToggleTaskbarPin(Window owner, TaskbarApp target)
         {
+            if (!target.CanTogglePin) return;
             var previous = Preferences.TaskbarPins;
             var pins = new System.Collections.Generic.List<TaskbarApp>(previous);
             if (pins.RemoveAll(pin => pin.Matches(target)) == 0) pins.Add(target);
