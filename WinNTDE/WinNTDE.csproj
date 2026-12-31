@@ -95,6 +95,10 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="ExplorerWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
     <Page Include="StartMenuWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -120,7 +124,10 @@
     <Compile Include="CrashLog.cs" />
     <Compile Include="AudioDevices.cs" />
     <Compile Include="BluetoothRadio.cs" />
-    <Compile Include="ExplorerWindow.cs" />
+    <Compile Include="ExplorerWindow.cs">
+      <DependentUpon>ExplorerWindow.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="ExplorerTab.cs" />
     <Compile Include="ExplorerSidebar.cs" />
     <Compile Include="LegacyVolume.cs" />
     <Compile Include="NativeDesktop.cs" />

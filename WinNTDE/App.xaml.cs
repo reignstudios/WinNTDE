@@ -47,7 +47,7 @@ namespace WinNTDE
             if (e.Args.Length == 0) return;
             if (string.Equals(e.Args[0], "--settings", StringComparison.OrdinalIgnoreCase)) OpenSettings();
             else if (e.Args.Length == 2 && string.Equals(e.Args[0], "--explore", StringComparison.OrdinalIgnoreCase))
-                OpenExplorer(e.Args[1]);
+                OpenExplorer(Environment.ExpandEnvironmentVariables(e.Args[1]));
         }
 
         private void ShowDesktop()

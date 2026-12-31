@@ -11,7 +11,7 @@ namespace WinNTDE
 {
     internal static class ShellFileMenu
     {
-        private const uint First = 1, Last = 0x6FFF, Open = 0x7001, SidebarPin = 0x7002;
+        private const uint First = 1, Last = 0x6FFF, Open = 0x7001, SidebarPin = 0x7002, NewTab = 0x7003;
 
         internal static void RestoreRecycledItems(IntPtr[] ids)
         {
@@ -44,7 +44,8 @@ namespace WinNTDE
             }
         }
 
-        internal static bool Show(Window window, string[] paths, Action open = null, string pinLabel = null, Action togglePin = null)
+        internal static bool Show(Window window, string[] paths, Action open = null, string pinLabel = null,
+            Action togglePin = null, Action openInTab = null)
         {
             if (paths.Length == 0) return false;
             var pidls = new IntPtr[paths.Length];
@@ -71,7 +72,8 @@ namespace WinNTDE
                 Marshal.ThrowExceptionForHR(folder.GetUIObjectOf(hwnd, (uint)children.Length, children, ref contextId, IntPtr.Zero, out context));
                 NativeDesktop.Point cursor;
                 NativeDesktop.GetCursorPos(out cursor);
-                return ShowMenu(window, context, Path.GetDirectoryName(paths[0]), cursor, open, pinLabel: pinLabel, togglePin: togglePin);
+                return ShowMenu(window, context, Path.GetDirectoryName(paths[0]), cursor, open,
+                    pinLabel: pinLabel, togglePin: togglePin, openInTab: openInTab);
             }
             catch (Exception error) when (IsShellMenuError(error)) { return false; }
             finally
@@ -123,7 +125,7 @@ namespace WinNTDE
         }
 
         private static bool ShowMenu(Window window, IContextMenu context, string directory, NativeDesktop.Point position,
-            Action open = null, Action paste = null, string pinLabel = null, Action togglePin = null)
+            Action open = null, Action paste = null, string pinLabel = null, Action togglePin = null, Action openInTab = null)
         {
             if (context == null) return false;
             var hwnd = new WindowInteropHelper(window).Handle;
@@ -138,9 +140,11 @@ namespace WinNTDE
 
                 if (open != null)
                 {
-                    InsertMenu(menu, 0, 0x400, new UIntPtr(Open), "Open in WinNTDE");
-                    if (togglePin != null) InsertMenu(menu, 1, 0x400, new UIntPtr(SidebarPin), pinLabel);
-                    InsertMenu(menu, togglePin == null ? 1u : 2u, 0xC00, UIntPtr.Zero, null);
+                    uint index = 0;
+                    InsertMenu(menu, index++, 0x400, new UIntPtr(Open), "Open in WinNTDE");
+                    if (openInTab != null) InsertMenu(menu, index++, 0x400, new UIntPtr(NewTab), "Open in new tab");
+                    if (togglePin != null) InsertMenu(menu, index++, 0x400, new UIntPtr(SidebarPin), pinLabel);
+                    InsertMenu(menu, index, 0xC00, UIntPtr.Zero, null);
                 }
                 if (GetMenuItemCount(menu) <= 0) return false;
 
@@ -163,6 +167,7 @@ namespace WinNTDE
                 try { command = TrackPopupMenuEx(menu, 0x0102, position.X, position.Y, hwnd, IntPtr.Zero); }
                 finally { source.RemoveHook(hook); }
                 if (command == Open && open != null) open();
+                else if (command == NewTab && openInTab != null) openInTab();
                 else if (command == SidebarPin && togglePin != null) togglePin();
                 else if (command >= First && command <= Last)
                 {

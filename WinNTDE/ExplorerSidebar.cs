@@ -6,6 +6,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace WinNTDE
@@ -56,11 +57,22 @@ namespace WinNTDE
         private static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token,
             [MarshalAs(UnmanagedType.LPWStr)] out string path);
 
-        private Button AddPlace(Panel panel, string title, string path)
+        private Button AddPlace(Panel panel, string title, string path, bool drive = false)
         {
             var button = new Button { Margin = new Thickness(0, 0, 0, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch };
             SetPlaceTitle(button, title, path);
-            button.Click += (s, e) => LoadFolder(path, -1);
+            button.Click += (s, e) => active.LoadFolder(path, -1);
+            button.PreviewMouseDown += (s, e) =>
+            {
+                if (e.ChangedButton != MouseButton.Middle) return;
+                e.Handled = true;
+                OpenTab(path);
+            };
+            if (!drive)
+            {
+                button.ContextMenu = App.Menu();
+                App.AddMenuItem(button.ContextMenu, "Open in new tab", () => OpenTab(path));
+            }
             panel.Children.Add(button);
             return button;
         }
@@ -73,7 +85,7 @@ namespace WinNTDE
             AutomationProperties.SetName(button, title);
         }
 
-        private string PinTarget(string path)
+        internal string PinTarget(string path)
         {
             path = FolderPin.NormalizePath(path);
             if (string.Equals(path, homePath.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
@@ -81,14 +93,14 @@ namespace WinNTDE
             return path;
         }
 
-        private string PinLabel(string path)
+        internal string PinLabel(string path)
         {
             if (path == null) return null;
             return app.Preferences.PinnedFolders.Any(pin => string.Equals(pin.Path, path, StringComparison.OrdinalIgnoreCase))
                 ? "Unpin from sidebar" : "Pin to sidebar";
         }
 
-        private void ToggleFolderPin(string path)
+        internal void ToggleFolderPin(string path)
         {
             if (path == null) return;
             var pins = app.Preferences.PinnedFolders.ToList();
@@ -109,7 +121,8 @@ namespace WinNTDE
             {
                 var button = AddPlace(pinnedPlaces, pin.Alias, pin.Path);
                 button.ToolTip = pin.Alias + Environment.NewLine + pin.Path;
-                var menu = App.Menu();
+                var menu = button.ContextMenu;
+                menu.Items.Add(new Separator());
                 App.AddMenuItem(menu, "Rename alias…", () => PromptName("Rename sidebar alias", pin.Alias, true, value =>
                 {
                     if (string.IsNullOrWhiteSpace(value)) throw new ArgumentException("Enter a name for the sidebar alias.");
@@ -117,17 +130,10 @@ namespace WinNTDE
                     app.Preferences.SaveFolderPins(app.Preferences.PinnedFolders.Select(p => p == pin ? updated : p).ToArray());
                 }));
                 App.AddMenuItem(menu, "Unpin from sidebar", () => ToggleFolderPin(pin.Path));
-                button.ContextMenu = menu;
             }
         }
 
-        private void RefreshLocation()
-        {
-            Reload();
-            RefreshDrives();
-        }
-
-        private void RefreshDrives()
+        internal void RefreshDrives()
         {
             int generation = ++driveRequest;
             ThreadPool.QueueUserWorkItem(_ =>
@@ -148,11 +154,11 @@ namespace WinNTDE
         private void AddDrive(DriveInfo drive, int generation)
         {
             string path = drive.Name;
-            var button = AddPlace(drivePlaces, path, path);
+            var button = AddPlace(drivePlaces, path, path, true);
             button.PreviewMouseRightButtonUp += (s, e) =>
             {
                 e.Handled = true;
-                if (!ShellFileMenu.Show(this, new[] { path }, () => Navigate(path)))
+                if (!ShellFileMenu.Show(this, new[] { path }, () => active.LoadFolder(path, -1), openInTab: () => OpenTab(path)))
                     MessageBox.Show(this, "Windows could not open the system menu for " + path + ".", "Drive menu",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
             };
