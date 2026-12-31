@@ -533,7 +533,7 @@ namespace WinNTDE
             string operationFolder = folder;
             shellOperation = true;
             UpdateCommands();
-            DesktopFiles.LaunchAsync(window, operation, () =>
+            DesktopFiles.RunFileOperation(window, operation, () =>
             {
                 if (closed) return;
                 shellOperation = false;

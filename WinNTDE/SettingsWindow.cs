@@ -26,6 +26,7 @@ namespace WinNTDE
         private readonly ScrollViewer body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         private StackPanel content;
         private Action refreshUpdates;
+        private Action refreshShellUpdate;
         private Action refreshBluetooth;
         private CheckBox showIcons;
         private int pageVersion;
@@ -58,6 +59,8 @@ namespace WinNTDE
             root.Children.Add(body);
             EventHandler updateChanged = (s, e) => refreshUpdates?.Invoke();
             app.Updates.Changed += updateChanged;
+            EventHandler shellUpdateChanged = (s, e) => refreshShellUpdate?.Invoke();
+            app.ShellUpdates.Changed += shellUpdateChanged;
             EventHandler preferencesChanged = (s, e) =>
             {
                 if (showIcons != null) showIcons.IsChecked = app.Preferences.ShowDesktopIcons;
@@ -68,6 +71,7 @@ namespace WinNTDE
             {
                 pageVersion++;
                 app.Updates.Changed -= updateChanged;
+                app.ShellUpdates.Changed -= shellUpdateChanged;
                 app.Preferences.Changed -= preferencesChanged;
             };
             SelectPage("Personalization");
@@ -84,6 +88,7 @@ namespace WinNTDE
             if (page == null) return;
             pageVersion++;
             refreshUpdates = null;
+            refreshShellUpdate = null;
             refreshBluetooth = null;
             showIcons = null;
             content = new StackPanel { Margin = new Thickness(24, 17, 24, 20) };
@@ -746,6 +751,14 @@ namespace WinNTDE
         {
             AddText("WinNTDE " + typeof(App).Assembly.GetName().Version.ToString(3), 17, FontWeights.SemiBold);
             AddText(app.IsShell ? "Desktop shell" : "Preview alongside Windows Explorer");
+            var update = AddButton("Update", () => app.ShellUpdates.Check(this));
+            var updateStatus = AddStatus();
+            refreshShellUpdate = () =>
+            {
+                update.IsEnabled = !app.ShellUpdates.Busy;
+                updateStatus.Text = app.ShellUpdates.Status;
+            };
+            refreshShellUpdate();
             var status = AddStatus();
             Run(null, status, "Reading system information…", SystemSettings.SystemSummary, summary => status.Text = summary);
         }

@@ -73,6 +73,7 @@
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.Core" />
     <Reference Include="System.Management" />
+    <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
     <Reference Include="System.Xaml">
@@ -153,10 +154,14 @@
     <Compile Include="TaskManagerWindow.xaml.cs">
       <DependentUpon>TaskManagerWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="UpdateInstaller.cs" />
+    <Compile Include="UpdatePackage.cs" />
     <Compile Include="VolumeWindow.xaml.cs">
       <DependentUpon>VolumeWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="WindowsUpdates.cs" />
+    <Compile Include="WinNTDERelease.cs" />
+    <Compile Include="WinNTDEUpdates.cs" />
     <Compile Include="WindowsTheme.cs" />
     <Compile Include="Wireless.cs" />
   </ItemGroup>

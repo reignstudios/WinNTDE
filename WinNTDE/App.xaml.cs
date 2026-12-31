@@ -10,6 +10,7 @@ namespace WinNTDE
 {
     public partial class App : Application
     {
+        internal const string InstanceName = @"Local\WinNTDE.Desktop";
         private Mutex instance;
         private bool ownsInstance;
         private SettingsWindow settings;
@@ -20,6 +21,7 @@ namespace WinNTDE
         internal ShellPreferences Preferences { get; private set; }
         internal bool IsShell { get; private set; }
         internal WindowsUpdates Updates { get; } = new WindowsUpdates();
+        internal WinNTDEUpdates ShellUpdates { get; } = new WinNTDEUpdates();
 
         public App()
         {
@@ -35,7 +37,12 @@ namespace WinNTDE
                 Shutdown(WindowsUpdates.InstallFromArguments(e.Args));
                 return;
             }
-            instance = new Mutex(true, @"Local\WinNTDE.Desktop", out ownsInstance);
+            if (e.Args.Length != 0 && e.Args[0] == UpdateInstaller.ApplyCommand)
+            {
+                Shutdown(UpdateInstaller.Apply(e.Args));
+                return;
+            }
+            instance = new Mutex(true, InstanceName, out ownsInstance);
             if (!ownsInstance)
             {
                 Shutdown();
@@ -44,6 +51,8 @@ namespace WinNTDE
 
             Preferences = new ShellPreferences();
             ShowDesktop();
+            // An update or rollback is completing the previous check. Don't offer it twice.
+            if (!UpdateInstaller.Started(e.Args)) ShellUpdates.Check();
             if (e.Args.Length == 0) return;
             if (string.Equals(e.Args[0], "--settings", StringComparison.OrdinalIgnoreCase)) OpenSettings();
             else if (e.Args.Length == 2 && string.Equals(e.Args[0], "--explore", StringComparison.OrdinalIgnoreCase))

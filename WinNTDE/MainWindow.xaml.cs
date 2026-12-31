@@ -170,7 +170,7 @@ namespace WinNTDE
             {
                 if (MessageBox.Show(this, "Move the selected items to the Recycle Bin?", "Delete",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                    DesktopFiles.LaunchAsync(this, () => RecycleBin.MoveToBin(selected.Select(item => item.Path).ToArray()));
+                    DesktopFiles.RunFileOperation(this, () => RecycleBin.MoveToBin(selected.Select(item => item.Path).ToArray()));
             });
             menu.PlacementTarget = Icons;
             menu.IsOpen = true;

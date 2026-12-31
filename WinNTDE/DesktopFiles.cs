@@ -245,6 +245,28 @@ namespace WinNTDE
             }
         }
 
+        // Keep tracking work even when the originating window or tab has been closed.
+        private static int fileOperations;
+        internal static bool HasFileOperations { get { return fileOperations != 0; } }
+
+        internal static void RunFileOperation(Window owner, Action operation, Action completed = null)
+        {
+            fileOperations++;
+            try
+            {
+                LaunchAsync(owner, operation, () =>
+                {
+                    fileOperations--;
+                    completed?.Invoke();
+                });
+            }
+            catch
+            {
+                fileOperations--;
+                throw;
+            }
+        }
+
         internal static void LaunchAsync(Window owner, Action launch, Action completed = null)
         {
             var dispatcher = owner.Dispatcher;
