@@ -195,7 +195,8 @@ namespace WinNTDE
 
         internal static void OpenPath(string path, bool isFolder = false)
         {
-            string folder = isFolder ? path : LinkedFolder(path);
+            string folder = isFolder ? path : ShortcutTarget(path);
+            if (!isFolder && folder != null && !Directory.Exists(folder)) folder = null;
             if (folder == null)
             {
                 using (Process.Start(new ProcessStartInfo(path) { WorkingDirectory = Path.GetDirectoryName(path) })) { }
@@ -208,7 +209,7 @@ namespace WinNTDE
             else app.Dispatcher.BeginInvoke(new Action(() => Try(app.MainWindow, () => app.OpenExplorer(folder))));
         }
 
-        private static string LinkedFolder(string path)
+        internal static string ShortcutTarget(string path)
         {
             if (!Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase)) return null;
             object link = null;
@@ -218,8 +219,7 @@ namespace WinNTDE
                 ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path, 0);
                 var buffer = new StringBuilder(260);
                 ((IShellLink)link).GetPath(buffer, buffer.Capacity, IntPtr.Zero, 0);
-                string target = buffer.ToString();
-                return Directory.Exists(target) ? target : null;
+                return buffer.Length == 0 ? null : buffer.ToString();
             }
             catch (COMException) { return null; }
             finally { SystemSettings.Release(link); }

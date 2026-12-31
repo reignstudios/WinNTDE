@@ -13,6 +13,37 @@ namespace WinNTDE
     {
         private const uint First = 1, Last = 0x6FFF, Open = 0x7001;
 
+        internal static void RestoreRecycledItems(IntPtr[] ids)
+        {
+            IShellFolder bin = null;
+            IContextMenu context = null;
+            IntPtr menu = IntPtr.Zero, verb = IntPtr.Zero;
+            try
+            {
+                Guid folderId = typeof(IShellFolder).GUID, contextId = typeof(IContextMenu).GUID;
+                IntPtr first;
+                Marshal.ThrowExceptionForHR(SHBindToParent(ids[0], ref folderId, out bin, out first));
+                Marshal.ThrowExceptionForHR(bin.GetUIObjectOf(IntPtr.Zero, (uint)ids.Length, ids.Select(ILFindLastID).ToArray(),
+                    ref contextId, IntPtr.Zero, out context));
+                menu = CreatePopupMenu();
+                if (menu == IntPtr.Zero) throw new IOException("Windows could not create the Recycle Bin menu.");
+                Marshal.ThrowExceptionForHR(context.QueryContextMenu(menu, 0, First, Last, 0));
+                verb = Marshal.StringToCoTaskMemAnsi("undelete");
+                const uint NoAsync = 0x100;
+                var command = new InvokeCommand { Size = (uint)Marshal.SizeOf(typeof(InvokeCommand)),
+                    Mask = NoAsync, Verb = verb, Show = 1 };
+                int result = context.InvokeCommand(ref command);
+                if (result != unchecked((int)0x800704C7)) Marshal.ThrowExceptionForHR(result);
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(verb);
+                if (menu != IntPtr.Zero) DestroyMenu(menu);
+                SystemSettings.Release(context);
+                SystemSettings.Release(bin);
+            }
+        }
+
         internal static bool Show(Window window, string[] paths, Action open = null)
         {
             if (paths.Length == 0) return false;
@@ -21,6 +52,9 @@ namespace WinNTDE
             IContextMenu context = null;
             try
             {
+                // GetUIObjectOf interprets every child ID relative to the first parent.
+                if (paths.Length > 1 && paths.Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any())
+                    return false;
                 for (int i = 0; i < paths.Length; i++)
                 {
                     uint attributes;

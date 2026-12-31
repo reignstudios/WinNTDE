@@ -56,6 +56,11 @@ namespace WinNTDE
             else StartAppCatalog.ActivatePackage(appId);
         }
 
+        internal TaskbarApp TaskbarEntry()
+        {
+            return shortcut == null ? TaskbarApp.Package(appId, Name) : TaskbarApp.FromShortcut(shortcut, Name);
+        }
+
         internal bool IsDefault(string name, string package)
         {
             return shortcut != null ? Name.Equals(name, StringComparison.CurrentCultureIgnoreCase) :

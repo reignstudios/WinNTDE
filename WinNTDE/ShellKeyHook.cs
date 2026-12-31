@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
@@ -13,15 +14,18 @@ namespace WinNTDE
         private const byte MenuMaskKey = 0xE8; // Unassigned virtual key.
         private readonly Func<bool> queueStartMenu;
         private readonly Func<int, bool> queueVolumeChange;
+        private readonly Func<int, bool> queueFallbackShortcut;
+        private readonly HashSet<int> claimed = new HashSet<int>();
         private readonly KeyboardProc callback;
         private IntPtr hook;
         private int heldWindowsKeys;
         private bool standalone;
 
-        internal ShellKeyHook(Func<bool> queueStartMenu, Func<int, bool> queueVolumeChange)
+        internal ShellKeyHook(Func<bool> queueStartMenu, Func<int, bool> queueVolumeChange, Func<int, bool> queueFallbackShortcut)
         {
             this.queueStartMenu = queueStartMenu;
             this.queueVolumeChange = queueVolumeChange;
+            this.queueFallbackShortcut = queueFallbackShortcut;
             callback = HandleKey;
             hook = SetWindowsHookEx(KeyboardLowLevel, callback, GetModuleHandle(null), 0);
             if (hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -32,6 +36,20 @@ namespace WinNTDE
             if (code == 0) // HC_ACTION
             {
                 int key = Marshal.ReadInt32(data); // KBDLLHOOKSTRUCT.vkCode
+                // Some Windows builds reserve shell shortcuts. Only handle keys
+                // for which our active shell failed to obtain a hotkey registration.
+                if (claimed.Contains(key))
+                {
+                    if (IsReleased(data)) claimed.Remove(key);
+                    return new IntPtr(1);
+                }
+                if (heldWindowsKeys != 0 && (key == 'D' || key == 'R' || key == 'X') && !IsReleased(data) &&
+                    !IsDown(0x10) && !IsDown(0x11) && !IsDown(0x12) && queueFallbackShortcut(key))
+                {
+                    standalone = false;
+                    claimed.Add(key);
+                    return new IntPtr(1);
+                }
                 if (key == VolumeUpKey || key == VolumeDownKey)
                 {
                     standalone = false;

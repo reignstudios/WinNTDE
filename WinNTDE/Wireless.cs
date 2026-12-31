@@ -169,6 +169,29 @@ namespace WinNTDE
             finally { WlanFreeMemory(data); }
         }
 
+        internal static int? SignalQuality(Guid adapter)
+        {
+            return WithWlan<int?>(handle =>
+            {
+                // On 24H2 and later, query just the quality. Requesting SSIDs or
+                // the current connection can trigger an unnecessary location prompt.
+                bool qualityOnly = SystemSettings.WindowsVersion.Build >= 26100;
+                int opcode = qualityOnly ? 19 : 7;
+                int offset = qualityOnly ? 4 : 576; // ulLinkQuality or WLAN_CONNECTION_ATTRIBUTES.wlanSignalQuality
+                uint size;
+                IntPtr data;
+                if (WlanQueryInterface(handle, ref adapter, opcode, IntPtr.Zero, out size, out data, IntPtr.Zero) != 0)
+                    return null;
+                try
+                {
+                    if (size < offset + sizeof(int)) return null;
+                    int signal = Marshal.ReadInt32(data, offset);
+                    return signal >= 0 && signal <= 100 ? (int?)signal : null;
+                }
+                finally { WlanFreeMemory(data); }
+            });
+        }
+
         internal static Network[] Networks(bool scan)
         {
             return WithWlan(handle =>

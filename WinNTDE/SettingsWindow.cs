@@ -26,6 +26,7 @@ namespace WinNTDE
         private readonly ScrollViewer body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         private StackPanel content;
         private Action refreshUpdates;
+        private CheckBox showIcons;
         private int pageVersion;
 
         internal SettingsWindow(App app)
@@ -56,10 +57,16 @@ namespace WinNTDE
             root.Children.Add(body);
             EventHandler updateChanged = (s, e) => refreshUpdates?.Invoke();
             app.Updates.Changed += updateChanged;
+            EventHandler preferencesChanged = (s, e) =>
+            {
+                if (showIcons != null) showIcons.IsChecked = app.Preferences.ShowDesktopIcons;
+            };
+            app.Preferences.Changed += preferencesChanged;
             Closed += (s, e) =>
             {
                 pageVersion++;
                 app.Updates.Changed -= updateChanged;
+                app.Preferences.Changed -= preferencesChanged;
             };
             SelectPage("Personalization");
         }
@@ -75,6 +82,7 @@ namespace WinNTDE
             if (page == null) return;
             pageVersion++;
             refreshUpdates = null;
+            showIcons = null;
             content = new StackPanel { Margin = new Thickness(24, 17, 24, 20) };
             body.Content = content;
             body.ScrollToTop();
@@ -181,6 +189,27 @@ namespace WinNTDE
                 app.ApplyTheme();
                 app.SavePreferences(this);
             };
+            if (WindowsTheme.CanSync)
+            {
+                var sync = new CheckBox { Content = "Sync Windows theme", IsChecked = app.Preferences.SyncWindowsTheme,
+                    Margin = new Thickness(0, 0, 0, 5) };
+                sync.Click += (s, e) =>
+                {
+                    app.Preferences.SyncWindowsTheme = sync.IsChecked == true;
+                    app.SavePreferences(this);
+                    if (app.IsShell && app.Preferences.SyncWindowsTheme) app.ApplyTheme();
+                };
+                content.Children.Add(sync);
+                AddStatus().Text = "Applies this theme to your Windows account and supported apps when WinNTDE is the desktop shell.";
+            }
+            showIcons = new CheckBox { Content = "Show desktop icons", IsChecked = app.Preferences.ShowDesktopIcons,
+                Margin = new Thickness(0, 4, 0, 16) };
+            showIcons.Click += (s, e) =>
+            {
+                app.Preferences.ShowDesktopIcons = showIcons.IsChecked == true;
+                app.SavePreferences(this);
+            };
+            content.Children.Add(showIcons);
             AddText("Desktop wallpaper", 13, FontWeights.SemiBold);
             var wallpaper = AddText(string.IsNullOrEmpty(app.Preferences.Wallpaper) ? "Solid black" : app.Preferences.Wallpaper);
             var actions = AddActions();

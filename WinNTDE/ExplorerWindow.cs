@@ -35,6 +35,7 @@ namespace WinNTDE
         internal ExplorerWindow(string initialPath)
         {
             Title = "File Explorer";
+            Icon = DesktopFiles.FolderIcon;
             Width = 970;
             Height = 620;
             MinWidth = 440;
@@ -105,6 +106,7 @@ namespace WinNTDE
             root.Children.Add(status);
             root.Children.Add(files);
             VirtualizingStackPanel.SetVirtualizationMode(files, VirtualizationMode.Recycling);
+            SelectionRectangle.Attach(files);
             files.SelectionChanged += (s, e) => { if (!pending) UpdateStatus(); };
             files.PreviewMouseLeftButtonDown += PrepareFileDrag;
             files.PreviewMouseLeftButtonUp += (s, e) => dragItems = null;
@@ -116,7 +118,6 @@ namespace WinNTDE
             };
             files.PreviewMouseRightButtonUp += (s, e) =>
             {
-                if (InRecycleBin) return;
                 var item = DesktopFiles.ItemAt(e.OriginalSource);
                 if (item != null)
                 {
@@ -509,10 +510,21 @@ namespace WinNTDE
         {
             if (pending || fileOperation) return;
             var selected = Selection();
-            if (selected.Length == 0 || InRecycleBin)
+            if (selected.Length == 0)
             {
                 files.ContextMenu.PlacementTarget = files;
                 files.ContextMenu.IsOpen = true;
+                return;
+            }
+            if (InRecycleBin)
+            {
+                var binMenu = App.Menu();
+                App.AddMenuItem(binMenu, "Restore", () => ChangeRecycledItems(selected, true));
+                App.AddMenuItem(binMenu, "Delete permanently", () => ChangeRecycledItems(selected, false));
+                binMenu.Items.Add(new Separator());
+                App.AddMenuItem(binMenu, "Refresh", Reload);
+                binMenu.PlacementTarget = files;
+                binMenu.IsOpen = true;
                 return;
             }
             if (ShellFileMenu.Show(this, selected.Select(item => item.Path).ToArray(),
@@ -596,6 +608,19 @@ namespace WinNTDE
             }
         }
 
+        private void ChangeRecycledItems(FileEntry[] selected, bool restore)
+        {
+            if (!InRecycleBin || pending || fileOperation || shellOperation || selected.Length == 0) return;
+            string[] paths = selected.Select(item => item.Path).ToArray();
+            if (restore) RunShellOperation(() => RecycleBin.ApplySelection(paths, true));
+            else
+            {
+                string subject = selected.Length == 1 ? "“" + selected[0].Name + "”" : selected.Length + " selected items";
+                ConfirmDeletion("Delete permanently", "Permanently delete " + subject + "? This action cannot be undone.",
+                    "Delete permanently", () => RecycleBin.ApplySelection(paths, false));
+            }
+        }
+
         private void EmptyRecycleBin()
         {
             if (!InRecycleBin || pending || fileOperation || shellOperation || files.Items.Count == 0) return;
@@ -669,7 +694,11 @@ namespace WinNTDE
             else if (address.IsKeyboardFocusWithin) return;
             else if (key == Key.Delete && (modifiers == ModifierKeys.None || modifiers == ModifierKeys.Shift))
             {
-                if (!e.IsRepeat) DeleteSelection(modifiers == ModifierKeys.Shift);
+                if (!e.IsRepeat)
+                {
+                    if (InRecycleBin) ChangeRecycledItems(Selection(), false);
+                    else DeleteSelection(modifiers == ModifierKeys.Shift);
+                }
             }
             else if (key == Key.Enter && !(Keyboard.FocusedElement is Button)) OpenSelected();
             else if (key == Key.Apps || (key == Key.F10 && modifiers == ModifierKeys.Shift)) ShowFileMenu();

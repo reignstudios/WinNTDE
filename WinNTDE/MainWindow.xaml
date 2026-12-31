@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="WinNTDE Desktop" WindowStyle="None" ShowActivated="False" ShowInTaskbar="False"
         ResizeMode="NoResize" Background="Black" Foreground="White" FontSize="13" FontFamily="Segoe UI, Tahoma">
-    <Grid>
+    <Grid Background="Transparent">
         <Image x:Name="Wallpaper" Stretch="UniformToFill" IsHitTestVisible="False"/>
-        <ListBox x:Name="Icons" Margin="10,10,10,50" Background="Transparent" Foreground="White"
+        <ListBox x:Name="Icons" Margin="10,10,10,50" Background="Transparent" Foreground="White" SelectionMode="Extended"
                  ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
             <ListBox.ItemsPanel>
                 <ItemsPanelTemplate><WrapPanel Orientation="Vertical"/></ItemsPanelTemplate>

@@ -17,6 +17,12 @@ namespace WinNTDE
         internal static FileEntry[] Read(bool details)
         {
             var entries = new List<FileEntry>();
+            VisitItems(item => entries.Add(ReadItem(item, details)));
+            return entries.ToArray();
+        }
+
+        private static void VisitItems(Action<object> visit)
+        {
             object shell = null, folder = null, items = null;
             try
             {
@@ -32,18 +38,86 @@ namespace WinNTDE
                     {
                         item = ((dynamic)items).Item(i);
                         if (item == null) continue;
-                        entries.Add(ReadItem(item, details));
+                        visit(item);
                     }
                     catch (COMException) { } // A recycled item can disappear while the folder is being read.
                     finally { SystemSettings.Release(item); }
                 }
-                return entries.ToArray();
             }
             finally
             {
                 SystemSettings.Release(items);
                 SystemSettings.Release(folder);
                 SystemSettings.Release(shell);
+            }
+        }
+
+        internal static void ApplySelection(string[] paths, bool restore)
+        {
+            // Resolve the selected recycle paths again in the worker's apartment.
+            // Display names and original paths can both occur more than once.
+            var wanted = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+            if (wanted.Count == 0) return;
+            if (wanted.Contains(null) || wanted.Contains("") || wanted.Count != paths.Length)
+                throw new IOException("The selected Recycle Bin items could not be identified.");
+            var ids = new List<IntPtr>();
+            IntPtr root = IntPtr.Zero;
+            try
+            {
+                Marshal.ThrowExceptionForHR(SHGetSpecialFolderLocation(IntPtr.Zero, RecycleBinFolder, out root));
+                VisitItems(item =>
+                {
+                    string path = ((dynamic)item).Path;
+                    if (!wanted.Contains(path)) return;
+                    if (SystemSettings.WindowsVersion.Major < 6)
+                        ((dynamic)item).InvokeVerb(restore ? "undelete" : "delete");
+                    else
+                    {
+                        IntPtr id;
+                        Marshal.ThrowExceptionForHR(SHGetIDListFromObject(item, out id));
+                        if (id == IntPtr.Zero) throw new IOException("Windows could not identify the recycled item.");
+                        ids.Add(id);
+                        if (!ILIsParent(root, id, true)) throw new IOException("The selection is no longer in the Recycle Bin.");
+                    }
+                    wanted.Remove(path);
+                });
+                if (wanted.Count != 0) throw new IOException("The Recycle Bin changed. Refresh and try again.");
+                if (ids.Count == 0) return;
+                if (restore) ShellFileMenu.RestoreRecycledItems(ids.ToArray());
+                else DeleteRecycledItems(ids.ToArray());
+            }
+            catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException error)
+            {
+                throw new IOException("Windows could not access the Recycle Bin.", error);
+            }
+            finally
+            {
+                foreach (var id in ids) Marshal.FreeCoTaskMem(id);
+                Marshal.FreeCoTaskMem(root);
+                NotifyChanged();
+            }
+        }
+
+        private static void DeleteRecycledItems(IntPtr[] ids)
+        {
+            // Use the validated shell items, including their recycle metadata. The
+            // context menu's delete verb prompts again even after our confirmation.
+            object items = null;
+            IFileOperation operation = null;
+            try
+            {
+                Marshal.ThrowExceptionForHR(SHCreateShellItemArrayFromIDLists((uint)ids.Length, ids, out items));
+                operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(
+                    new Guid("3AD05575-8857-4850-9277-11B85BDB8E09"), true));
+                const uint NoConfirmation = 0x10, NoConnectedElements = 0x2000;
+                operation.SetOperationFlags(NoConfirmation | NoConnectedElements);
+                operation.DeleteItems(items);
+                operation.PerformOperations();
+            }
+            finally
+            {
+                SystemSettings.Release(operation);
+                SystemSettings.Release(items);
             }
         }
 
@@ -142,6 +216,38 @@ namespace WinNTDE
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHEmptyRecycleBin(IntPtr owner, string root, uint flags);
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetIDListFromObject([MarshalAs(UnmanagedType.IUnknown)] object item, out IntPtr id);
+        [DllImport("shell32.dll")] private static extern bool ILIsParent(IntPtr parent, IntPtr child, bool immediate);
+        [DllImport("shell32.dll")] private static extern int SHGetSpecialFolderLocation(IntPtr owner, int folder, out IntPtr id);
+        [DllImport("shell32.dll")]
+        private static extern int SHCreateShellItemArrayFromIDLists(uint count,
+            [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IntPtr[] ids, [MarshalAs(UnmanagedType.IUnknown)] out object items);
+
+        [ComImport, Guid("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IFileOperation
+        {
+            void Advise();
+            void Unadvise();
+            void SetOperationFlags(uint flags);
+            void SetProgressMessage();
+            void SetProgressDialog();
+            void SetProperties();
+            void SetOwnerWindow();
+            void ApplyPropertiesToItem();
+            void ApplyPropertiesToItems();
+            void RenameItem();
+            void RenameItems();
+            void MoveItem();
+            void MoveItems();
+            void CopyItem();
+            void CopyItems();
+            void DeleteItem();
+            void DeleteItems([MarshalAs(UnmanagedType.IUnknown)] object items);
+            void NewItem();
+            void PerformOperations();
+        }
 
         [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IShellItem

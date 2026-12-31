@@ -208,7 +208,7 @@ namespace WinNTDE
             if (icon == IntPtr.Zero && WindowProcess(hwnd) == ProcessId)
             {
                 var window = HwndSource.FromHwnd(hwnd);
-                if (window != null && window.RootVisual is ExplorerWindow) return DesktopFiles.FolderIcon;
+                if (window != null && window.CheckAccess() && window.RootVisual is ExplorerWindow) return DesktopFiles.FolderIcon;
             }
             return icon == IntPtr.Zero ? ApplicationIcon : IconImage(icon, 24);
         }
@@ -265,16 +265,20 @@ namespace WinNTDE
 
         internal static void UpdateTitleBar(Window window, bool light)
         {
-            if (!SupportsCaptionColors || window.WindowStyle == WindowStyle.None) return;
+            if (!WindowsTheme.CanSync || window.WindowStyle == WindowStyle.None) return;
             IntPtr hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero) return;
 
-            const int ImmersiveDarkMode = 20, CaptionColor = 35, TextColor = 36;
+            const int CaptionColor = 35, TextColor = 36;
             const uint DefaultColor = 0xFFFFFFFF;
+            light |= SystemParameters.HighContrast;
             uint dark = light ? 0u : 1u;
+            // Earlier Windows 10 builds used attribute 19 for immersive captions.
+            if (DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(uint)) != 0 && !SupportsCaptionColors)
+                DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(uint));
+            if (!SupportsCaptionColors) return;
             uint caption = light ? DefaultColor : ToColorRef((SolidColorBrush)window.FindResource("Surface"));
             uint text = light ? DefaultColor : ToColorRef((SolidColorBrush)window.FindResource("Text"));
-            DwmSetWindowAttribute(hwnd, ImmersiveDarkMode, ref dark, sizeof(uint));
             DwmSetWindowAttribute(hwnd, CaptionColor, ref caption, sizeof(uint));
             DwmSetWindowAttribute(hwnd, TextColor, ref text, sizeof(uint));
         }

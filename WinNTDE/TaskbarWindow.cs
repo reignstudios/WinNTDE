@@ -17,11 +17,16 @@ using System.Windows.Threading;
 
 namespace WinNTDE
 {
-    internal sealed class TaskbarWindow : Window
+    internal sealed partial class TaskbarWindow : Window
     {
         private const int BarHeight = 43;
         private const int ToggleStartMessage = 0x8001; // WM_APP + 1
         private const int ChangeVolumeMessage = 0x8002;
+        private const int RunKey = 1, LinksKey = 2, DesktopKey = 3;
+        private readonly Dictionary<int, int> fallbackKeys = new Dictionary<int, int>();
+        private readonly ContextMenu startCommands;
+        private readonly List<KeyValuePair<IntPtr, int>> minimized = new List<KeyValuePair<IntPtr, int>>();
+        private Window runWindow;
         private readonly App app;
         private readonly Grid bar = new Grid();
         private readonly StackPanel group = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -35,8 +40,8 @@ namespace WinNTDE
         private readonly Popup tray, mediaPopup;
         private readonly DispatcherTimer taskRefresh = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         private readonly DispatcherTimer edgeRefresh = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
-        private readonly Dictionary<IntPtr, TaskItem> windows = new Dictionary<IntPtr, TaskItem>();
         private NotificationArea notifications;
+        private readonly NetworkIndicator network;
         private TaskbarAppBar appBar;
         private ShellKeyHook shellKeys;
         private StartMenuWindow startMenu;
@@ -68,21 +73,24 @@ namespace WinNTDE
             var logo = BitmapFrame.Create(new Uri("pack://application:,,,/WinNTDE;component/LogoIcon.ico"));
             var menuButton = IconButton(logo, "Start");
             menuButton.Click += (s, e) => ToggleStartMenu();
-            var startCommands = CreateButtonMenu(menuButton);
-            App.AddMenuItem(startCommands, "Device Manager", () => DesktopFiles.Try(this, () => SystemSettings.OpenManagementConsole("devmgmt.msc")));
-            App.AddMenuItem(startCommands, "Disk Manager", () => DesktopFiles.Try(this, () => SystemSettings.OpenManagementConsole("diskmgmt.msc")));
-            App.AddMenuItem(startCommands, "Terminal", () => DesktopFiles.Try(this, () => SystemSettings.OpenTerminal(false)));
-            App.AddMenuItem(startCommands, "Terminal (Admin)", () => DesktopFiles.Try(this, () => SystemSettings.OpenTerminal(true)));
+            startCommands = CreateButtonMenu(menuButton);
+            App.AddMenuItem(startCommands, "Device Manager", () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenManagementConsole("devmgmt.msc")));
+            App.AddMenuItem(startCommands, "Disk Manager", () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenManagementConsole("diskmgmt.msc")));
+            startCommands.Items.Add(new Separator());
+            App.AddMenuItem(startCommands, "Terminal", () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenTerminal(false)));
+            App.AddMenuItem(startCommands, "Terminal (Admin)", () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenTerminal(true)));
+            startCommands.Items.Add(new Separator());
+            App.AddMenuItem(startCommands, "Task Manager", app.OpenTaskManager);
+            App.AddMenuItem(startCommands, "Settings", () => app.OpenSettings());
+            App.AddMenuItem(startCommands, "Power Settings", () => app.OpenSettings("Power"));
+            App.AddMenuItem(startCommands, "Run…", OpenRun);
+            startCommands.Items.Add(new Separator());
+            App.AddMenuItem(startCommands, "Show Desktop", ToggleDesktop);
+            App.AddMenuItem(startCommands, "Exit WinNTDE", () => app.ExitDesktop(this));
             menuButton.ContextMenu = startCommands;
             menuButton.ContextMenuOpening += (s, e) => CloseButtonPopups();
             group.Children.Add(menuButton);
-            var explorer = IconButton(DesktopFiles.FolderIcon, "File Explorer");
-            explorer.Click += (s, e) =>
-            {
-                DismissStartMenu();
-                app.OpenExplorer(DesktopFiles.Home);
-            };
-            group.Children.Add(explorer);
+            RefreshPins();
             taskScroll = new ScrollViewer { Content = tasks, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
             taskScroll.PreviewMouseWheel += (s, e) =>
@@ -116,6 +124,15 @@ namespace WinNTDE
                 if (mediaPopup.IsOpen) RefreshMedia();
             };
             right.Children.Add(mediaButton);
+            var networkButton = IconButton("…", "Network status");
+            networkButton.Padding = new Thickness(2);
+            networkButton.Click += (s, e) => { CloseButtonPopups(); app.OpenSettings("Wi-Fi"); };
+            networkButton.ContextMenu = CreateButtonMenu(networkButton);
+            networkButton.ContextMenuOpening += (s, e) => CloseButtonPopups();
+            App.AddMenuItem(networkButton.ContextMenu, "Network Connections",
+                () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenControl("ncpa.cpl")));
+            right.Children.Add(networkButton);
+            network = new NetworkIndicator(networkButton);
             clock = new Button { Margin = new Thickness(4, 0, 0, 0), MinWidth = 65, Padding = new Thickness(8, 3, 8, 3) };
             clock.Click += (s, e) => OpenClock();
             right.Children.Add(clock);
@@ -144,9 +161,12 @@ namespace WinNTDE
                 tray.IsOpen = mediaPopup.IsOpen = false;
                 taskRefresh.Stop();
                 edgeRefresh.Stop();
+                if (app.IsShell)
+                    foreach (int id in new[] { RunKey, LinksKey, DesktopKey }) NativeDesktop.UnregisterHotKey(hwnd, id);
                 app.Preferences.Changed -= PreferencesChanged;
                 if (shellKeys != null) shellKeys.Dispose();
                 if (notifications != null) notifications.Dispose();
+                network.Dispose();
                 if (reservedShellWork.HasValue && NativeDesktop.WorkArea.Equals(reservedShellWork.Value))
                 {
                     var screen = NativeDesktop.Screen;
@@ -162,6 +182,13 @@ namespace WinNTDE
             hwnd = new WindowInteropHelper(this).Handle;
             desktop = new WindowInteropHelper(app.MainWindow).Handle;
             HwndSource.FromHwnd(hwnd).AddHook(HandleMessage);
+            if (app.IsShell)
+            {
+                uint modifiers = SystemSettings.WindowsVersion >= new Version(6, 1) ? 0x4008u : 8u; // MOD_WIN | MOD_NOREPEAT
+                RegisterShortcut(RunKey, modifiers, 'R');
+                RegisterShortcut(LinksKey, modifiers, 'X');
+                RegisterShortcut(DesktopKey, modifiers, 'D');
+            }
             previousWork = NativeDesktop.WorkArea;
             lastScreen = NativeDesktop.Screen;
             try
@@ -174,14 +201,43 @@ namespace WinNTDE
             mouseInside = DateTime.UtcNow;
             UpdateBounds();
             RefreshTasks();
-            try { shellKeys = new ShellKeyHook(QueueStartMenu, QueueVolumeChange); }
+            try { shellKeys = new ShellKeyHook(QueueStartMenu, QueueVolumeChange, QueueFallbackShortcut); }
             catch (Win32Exception error) { Trace.TraceWarning("Could not register shell keys: {0}", error.Message); }
             taskRefresh.Start();
             edgeRefresh.Start();
         }
 
+        private void RegisterShortcut(int id, uint modifiers, char key)
+        {
+            if (!NativeDesktop.RegisterHotKey(hwnd, id, modifiers, key)) fallbackKeys.Add(key, id);
+        }
+
+        private bool QueueFallbackShortcut(int key)
+        {
+            int id;
+            return !closed && fallbackKeys.TryGetValue(key, out id) &&
+                NativeDesktop.PostMessage(hwnd, NativeDesktop.HotKey, new IntPtr(id), new IntPtr((key << 16) | 8));
+        }
+
         private IntPtr HandleMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (message == NativeDesktop.HotKey && !closed)
+            {
+                handled = true;
+                CloseButtonPopups();
+                ContextMenu.IsOpen = false;
+                switch (wParam.ToInt32())
+                {
+                    case RunKey: OpenRun(); break;
+                    case DesktopKey: ToggleDesktop(); break;
+                    case LinksKey:
+                        RevealTaskbar();
+                        NativeDesktop.SetForegroundWindow(hwnd);
+                        startCommands.IsOpen = true;
+                        break;
+                }
+                return IntPtr.Zero;
+            }
             if (message == ToggleStartMessage)
             {
                 handled = true;
@@ -224,6 +280,7 @@ namespace WinNTDE
 
         private void PreferencesChanged(object sender, EventArgs e)
         {
+            RefreshPins();
             UpdateAlignment();
             collapsed = false;
             mouseInside = DateTime.UtcNow;
@@ -239,7 +296,7 @@ namespace WinNTDE
 
         private void SizeTasks()
         {
-            double remaining = bar.ActualWidth - 98 - right.ActualWidth * (app.Preferences.AlignLeft ? 1 : 2);
+            double remaining = bar.ActualWidth - 62 - right.ActualWidth * (app.Preferences.AlignLeft ? 1 : 2);
             taskScroll.MaxWidth = Math.Max(0, remaining);
         }
 
@@ -363,45 +420,7 @@ namespace WinNTDE
             IntPtr current = NativeDesktop.GetForegroundWindow();
             if (current == hwnd) current = activeApp;
             else if (current != IntPtr.Zero) activeApp = current;
-            IntPtr owner = NativeDesktop.GetWindow(current, 4);
-            var live = new HashSet<IntPtr>();
-            NativeDesktop.EnumWindows((window, data) =>
-            {
-                if (window == hwnd || window == desktop || !NativeDesktop.IsApplicationWindow(window)) return true;
-                string title = NativeDesktop.WindowTitle(window);
-                if (string.IsNullOrWhiteSpace(title)) return true;
-                live.Add(window);
-                TaskItem item;
-                int process = NativeDesktop.WindowProcess(window);
-                if (windows.TryGetValue(window, out item) && item.Process != process) RemoveTask(window);
-                if (!windows.TryGetValue(window, out item))
-                {
-                    var button = IconButton(NativeDesktop.WindowIcon(window), title);
-                    button.Click += (s, e) => ToggleTask(window);
-                    tasks.Children.Add(button);
-                    item = new TaskItem { Process = process, Button = button };
-                    windows.Add(window, item);
-                }
-                if (!Equals(item.Button.ToolTip, title))
-                {
-                    item.Button.ToolTip = title;
-                    System.Windows.Automation.AutomationProperties.SetName(item.Button, title);
-                }
-                bool focused = window == current || window == owner;
-                if (item.Active != focused)
-                {
-                    item.Active = focused;
-                    item.Button.SetResourceReference(BackgroundProperty, focused ? "Selection" : "Raised");
-                }
-                return true;
-            }, IntPtr.Zero);
-            foreach (IntPtr stale in windows.Keys.Where(window => !live.Contains(window)).ToArray()) RemoveTask(stale);
-        }
-
-        private void RemoveTask(IntPtr window)
-        {
-            tasks.Children.Remove(windows[window].Button);
-            windows.Remove(window);
+            RefreshGroups(current);
         }
 
         private void ToggleTask(IntPtr window)
@@ -572,12 +591,7 @@ namespace WinNTDE
                 startMenu.Dismiss();
                 return;
             }
-            if (collapsed)
-            {
-                collapsed = false;
-                mouseInside = DateTime.UtcNow;
-                ApplyPosition();
-            }
+            RevealTaskbar();
             tray.IsOpen = mediaPopup.IsOpen = false;
             if (openMenu != null) openMenu.IsOpen = false;
             ContextMenu.IsOpen = false;
@@ -592,6 +606,41 @@ namespace WinNTDE
         private void DismissStartMenu()
         {
             if (startMenu != null) startMenu.Dismiss();
+        }
+
+        private void RevealTaskbar()
+        {
+            if (!collapsed) return;
+            collapsed = false;
+            mouseInside = DateTime.UtcNow;
+            ApplyPosition();
+        }
+
+        private void ToggleDesktop()
+        {
+            CloseButtonPopups();
+            if (minimized.Count != 0)
+            {
+                // Restore in reverse z-order. Ignore closed/reused handles and windows
+                // the user has already brought back independently.
+                for (int i = minimized.Count - 1; i >= 0; i--)
+                {
+                    var entry = minimized[i];
+                    if (NativeDesktop.IsIconic(entry.Key) && NativeDesktop.WindowProcess(entry.Key) == entry.Value)
+                        NativeDesktop.ShowWindowAsync(entry.Key, 9);
+                }
+                minimized.Clear();
+                return;
+            }
+
+            NativeDesktop.EnumWindows((window, data) =>
+            {
+                if (window != hwnd && window != desktop && !NativeDesktop.IsIconic(window) &&
+                    NativeDesktop.IsApplicationWindow(window) && !string.IsNullOrWhiteSpace(NativeDesktop.WindowTitle(window)))
+                    minimized.Add(new KeyValuePair<IntPtr, int>(window, NativeDesktop.WindowProcess(window)));
+                return true;
+            }, IntPtr.Zero);
+            foreach (var entry in minimized) NativeDesktop.ShowWindowAsync(entry.Key, 6);
         }
 
         private void OpenClock()
@@ -622,10 +671,19 @@ namespace WinNTDE
 
         private void OpenRun()
         {
-            var window = new Window { Title = "Run", Width = 395, Height = 126, ResizeMode = ResizeMode.NoResize };
+            if (runWindow != null)
+            {
+                if (runWindow.WindowState == WindowState.Minimized) runWindow.WindowState = WindowState.Normal;
+                runWindow.Activate();
+                return;
+            }
+            var window = new Window { Title = "Run", Width = 395, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize };
+            runWindow = window;
+            window.Closed += (s, e) => runWindow = null;
+            window.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) window.Close(); };
             NativeDesktop.ThemeWindow(window);
             var form = new DockPanel { Margin = new Thickness(12) };
-            var path = new TextBox { ToolTip = "Program, file or folder" };
+            var path = new TextBox { ToolTip = "Program, file or folder", VerticalContentAlignment = VerticalAlignment.Center };
             var run = new Button { Content = "Run", IsDefault = true, Margin = new Thickness(8, 0, 0, 0) };
             DockPanel.SetDock(run, Dock.Right);
             form.Children.Add(run);
@@ -633,22 +691,24 @@ namespace WinNTDE
             window.Content = form;
             run.Click += (s, e) =>
             {
-                if (DesktopFiles.Try(window, () =>
+                string value = Environment.ExpandEnvironmentVariables(path.Text.Trim());
+                if (value.Length == 0) { path.Focus(); return; }
+                run.IsEnabled = false;
+                bool launched = false;
+                DesktopFiles.LaunchAsync(window, () =>
                 {
-                    string value = Environment.ExpandEnvironmentVariables(path.Text.Trim());
-                    if (System.IO.Directory.Exists(value)) app.OpenExplorer(value);
-                    else SystemSettings.LaunchCommand(value);
-                })) window.Close();
+                    if (Directory.Exists(value)) DesktopFiles.OpenPath(value, true);
+                    else using (SystemSettings.LaunchCommand(value)) { }
+                    launched = true;
+                }, () =>
+                {
+                    if (runWindow != window) return;
+                    if (launched) window.Close();
+                    else run.IsEnabled = true;
+                });
             };
             window.Loaded += (s, e) => path.Focus();
             window.Show();
-        }
-
-        private sealed class TaskItem
-        {
-            internal int Process;
-            internal bool Active;
-            internal Button Button;
         }
     }
 }

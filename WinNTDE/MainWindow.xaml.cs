@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,17 +20,27 @@ namespace WinNTDE
         private readonly string sharedDesktop = DesktopFiles.SharedDesktop;
         private IntPtr hwnd;
         private string appliedWallpaper;
+        private bool watchingIcons;
+        private int refreshQueued;
+        private readonly MenuItem showIcons = new MenuItem { Header = "Show desktop icons", IsCheckable = true };
 
         internal MainWindow(App app)
         {
             this.app = app;
             InitializeComponent();
-            ReadWallpaper(null, EventArgs.Empty);
-            app.Preferences.Changed += ReadWallpaper;
+            app.Preferences.Changed += ApplyPreferences;
+            Loaded += ApplyPreferences;
             ContextMenu = App.Menu();
+            ContextMenu.Items.Add(showIcons);
+            showIcons.Click += (s, e) =>
+            {
+                app.Preferences.ShowDesktopIcons = showIcons.IsChecked;
+                app.SavePreferences(this);
+            };
             App.AddMenuItem(ContextMenu, "Open File Explorer", () => app.OpenExplorer(desktop));
             App.AddMenuItem(ContextMenu, "Personalization", () => app.OpenSettings("Personalization"));
             App.AddMenuItem(ContextMenu, "Refresh Desktop", RefreshIcons);
+            SelectionRectangle.Attach(Icons);
             Icons.MouseDoubleClick += (s, e) =>
             {
                 if (e.ChangedButton == MouseButton.Left && DesktopFiles.ItemAt(e.OriginalSource) != null) OpenSelection();
@@ -38,26 +49,26 @@ namespace WinNTDE
             {
                 if (e.Key == Key.Enter) OpenSelection();
                 if (e.Key == Key.F5) RefreshIcons();
+                if ((e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)) &&
+                    Icons.SelectedItems.Count != 0)
+                {
+                    e.Handled = true;
+                    ShowIconMenu();
+                }
             };
             Icons.PreviewMouseRightButtonUp += (s, e) =>
             {
                 var item = DesktopFiles.ItemAt(e.OriginalSource);
-                if (item == null) return;
-                Icons.SelectedItem = item.DataContext;
-                var entry = (FileEntry)item.DataContext;
-                e.Handled = ShellFileMenu.Show(this, new[] { entry.Path }, entry.IsFolder ? (Action)OpenSelection : null);
+                if (item == null) { Icons.UnselectAll(); return; }
+                e.Handled = true;
+                if (!item.IsSelected) Icons.SelectedItem = item.Content;
+                ShowIconMenu();
             };
             refresh.Tick += (s, e) => { refresh.Stop(); RefreshIcons(); };
-            Loaded += (s, e) =>
-            {
-                RefreshIcons();
-                foreach (string path in new[] { desktop, sharedDesktop }.Distinct(StringComparer.OrdinalIgnoreCase)) Watch(path);
-            };
             Closed += (s, e) =>
             {
-                refresh.Stop();
-                foreach (var watcher in watchers) watcher.Dispose();
-                app.Preferences.Changed -= ReadWallpaper;
+                StopWatching();
+                app.Preferences.Changed -= ApplyPreferences;
                 NativeDesktop.UnregisterHotKey(hwnd, 1);
                 NativeDesktop.UnregisterHotKey(hwnd, 2);
             };
@@ -97,17 +108,39 @@ namespace WinNTDE
             return IntPtr.Zero;
         }
 
-        private void ReadWallpaper(object sender, EventArgs e)
+        private void ApplyPreferences(object sender, EventArgs e)
         {
+            showIcons.IsChecked = app.Preferences.ShowDesktopIcons;
+            Icons.Visibility = showIcons.IsChecked ? Visibility.Visible : Visibility.Collapsed;
+            if (showIcons.IsChecked != watchingIcons)
+            {
+                if (showIcons.IsChecked)
+                {
+                    watchingIcons = true;
+                    foreach (string folder in new[] { desktop, sharedDesktop }.Distinct(StringComparer.OrdinalIgnoreCase)) Watch(folder);
+                    RefreshIcons();
+                }
+                else StopWatching();
+            }
             string path = app.Preferences.Wallpaper;
             if (string.Equals(appliedWallpaper, path, StringComparison.Ordinal)) return;
             appliedWallpaper = path;
             Wallpaper.Source = string.IsNullOrEmpty(path) ? null : DesktopFiles.DecodeImage(path, 2560);
         }
 
+        private void StopWatching()
+        {
+            watchingIcons = false;
+            refresh.Stop();
+            foreach (var watcher in watchers) watcher.Dispose();
+            watchers.Clear();
+            Icons.ItemsSource = null;
+        }
+
         private void RefreshIcons()
         {
-            var previous = Icons.SelectedItem as FileEntry;
+            if (!watchingIcons) return;
+            var previous = new HashSet<string>(Icons.SelectedItems.Cast<FileEntry>().Select(item => item.Path), StringComparer.OrdinalIgnoreCase);
             var entries = new List<FileEntry>();
             foreach (string path in new[] { desktop, sharedDesktop }.Distinct(StringComparer.OrdinalIgnoreCase))
             {
@@ -117,13 +150,36 @@ namespace WinNTDE
                 catch (UnauthorizedAccessException) { }
             }
             Icons.ItemsSource = entries.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-            if (previous != null) Icons.SelectedItem = entries.FirstOrDefault(item => item.Path == previous.Path);
+            foreach (var item in entries.Where(item => previous.Contains(item.Path))) Icons.SelectedItems.Add(item);
+        }
+
+        private void ShowIconMenu()
+        {
+            var selected = Icons.SelectedItems.Cast<FileEntry>().ToArray();
+            if (selected.Length == 0) return;
+            Action open = () => DesktopFiles.LaunchAsync(this, () => DesktopFiles.Open(selected[0]));
+            if (ShellFileMenu.Show(this, selected.Select(item => item.Path).ToArray(),
+                selected.Length == 1 && selected[0].IsFolder ? open : null)) return;
+
+            // A selection can span the personal and public desktop directories.
+            var menu = App.Menu();
+            if (selected.Length == 1) App.AddMenuItem(menu, "Open", open);
+            App.AddMenuItem(menu, "Cut", () => DesktopFiles.Try(this, () => DesktopFiles.PutOnClipboard(selected, true)));
+            App.AddMenuItem(menu, "Copy", () => DesktopFiles.Try(this, () => DesktopFiles.PutOnClipboard(selected, false)));
+            App.AddMenuItem(menu, "Delete", () =>
+            {
+                if (MessageBox.Show(this, "Move the selected items to the Recycle Bin?", "Delete",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    DesktopFiles.LaunchAsync(this, () => RecycleBin.MoveToBin(selected.Select(item => item.Path).ToArray()));
+            });
+            menu.PlacementTarget = Icons;
+            menu.IsOpen = true;
         }
 
         private void OpenSelection()
         {
             var item = Icons.SelectedItem as FileEntry;
-            if (item != null) DesktopFiles.Try(this, () => DesktopFiles.Open(item));
+            if (item != null) DesktopFiles.LaunchAsync(this, () => DesktopFiles.Open(item));
         }
 
         private void Watch(string path)
@@ -148,9 +204,11 @@ namespace WinNTDE
 
         private void QueueRefresh(object sender, FileSystemEventArgs e)
         {
-            Dispatcher.BeginInvoke(new Action(() =>
+            if (Interlocked.Exchange(ref refreshQueued, 1) != 0) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                if (!IsLoaded) return;
+                Interlocked.Exchange(ref refreshQueued, 0);
+                if (!watchingIcons || !watchers.Contains(sender as FileSystemWatcher)) return;
                 refresh.Stop();
                 refresh.Start();
             }));

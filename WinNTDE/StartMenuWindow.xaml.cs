@@ -185,6 +185,17 @@ namespace WinNTDE
             bool pinned = CurrentPins.Contains(entry.Key, StringComparer.OrdinalIgnoreCase);
             menu.Items.Clear();
             App.AddMenuItem(menu, pinned ? "Unpin from Start" : "Pin to Start", () => TogglePin(entry));
+            var pin = new MenuItem { Header = "Pin to taskbar", IsEnabled = false };
+            menu.Items.Add(pin);
+            // Reading a shortcut (especially a network shortcut) can block.
+            TaskbarApp targetApp = null;
+            DesktopFiles.LaunchAsync(this, () => targetApp = entry.TaskbarEntry(), () =>
+            {
+                if (targetApp == null || !menu.IsOpen || !menu.Items.Contains(pin)) return;
+                pin.IsEnabled = true;
+                pin.Header = app.Preferences.IsPinned(targetApp) ? "Unpin from taskbar" : "Pin to taskbar";
+                pin.Click += (sender2, args) => app.ToggleTaskbarPin(this, targetApp);
+            });
         }
 
         private void CloseMenu(object sender, RoutedEventArgs e)

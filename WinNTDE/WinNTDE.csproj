@@ -122,9 +122,11 @@
     <Compile Include="ExplorerWindow.cs" />
     <Compile Include="LegacyVolume.cs" />
     <Compile Include="NativeDesktop.cs" />
+    <Compile Include="NetworkIndicator.cs" />
     <Compile Include="NotificationArea.cs" />
     <Compile Include="RecycleBin.cs" />
     <Compile Include="RemovableMedia.cs" />
+    <Compile Include="SelectionRectangle.cs" />
     <Compile Include="SettingsWindow.cs" />
     <Compile Include="ShellFileMenu.cs" />
     <Compile Include="ShellKeyHook.cs" />
@@ -135,6 +137,8 @@
     </Compile>
     <Compile Include="SystemSettings.cs" />
     <Compile Include="TaskbarAppBar.cs" />
+    <Compile Include="TaskbarApp.cs" />
+    <Compile Include="TaskbarTasks.cs" />
     <Compile Include="TaskbarWindow.cs" />
     <Compile Include="TaskManagerData.cs" />
     <Compile Include="TaskManagerWindow.xaml.cs">
@@ -144,6 +148,7 @@
       <DependentUpon>VolumeWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="WindowsUpdates.cs" />
+    <Compile Include="WindowsTheme.cs" />
     <Compile Include="Wireless.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -43,7 +43,6 @@ namespace WinNTDE
             }
 
             Preferences = new ShellPreferences();
-            ApplyTheme();
             ShowDesktop();
             if (e.Args.Length == 0) return;
             if (string.Equals(e.Args[0], "--settings", StringComparison.OrdinalIgnoreCase)) OpenSettings();
@@ -55,6 +54,7 @@ namespace WinNTDE
         {
             IsShell = NativeDesktop.FindWindow("Shell_TrayWnd", null) == IntPtr.Zero &&
                 NativeDesktop.GetShellWindow() == IntPtr.Zero;
+            ApplyTheme();
             MainWindow = new MainWindow(this);
             MainWindow.Show();
             taskbar = new TaskbarWindow(this);
@@ -64,6 +64,7 @@ namespace WinNTDE
         internal void ApplyTheme()
         {
             bool light = Preferences.LightTheme;
+            WindowsTheme.Apply(light, IsShell && Preferences.SyncWindowsTheme);
             SetBrush("Surface", light ? "#F5F6F5" : "#1C2126");
             SetBrush("Panel", light ? "#E8ECEA" : "#242B30");
             SetBrush("Raised", light ? "#FFFFFF" : "#2D353B");
@@ -104,6 +105,19 @@ namespace WinNTDE
         internal void OpenExplorer(string path)
         {
             new ExplorerWindow(path).Show();
+        }
+
+        internal void ToggleTaskbarPin(Window owner, TaskbarApp target)
+        {
+            var previous = Preferences.TaskbarPins;
+            var pins = new System.Collections.Generic.List<TaskbarApp>(previous);
+            if (pins.RemoveAll(pin => pin.Matches(target)) == 0) pins.Add(target);
+            Preferences.TaskbarPins = pins.ToArray();
+            if (!DesktopFiles.Try(owner, Preferences.Save))
+            {
+                Preferences.TaskbarPins = previous;
+                taskbar.RefreshPins();
+            }
         }
 
         internal void OpenSettings(string page = null)
