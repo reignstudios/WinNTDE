@@ -40,6 +40,13 @@ namespace WinNTDE
             internal int X, Y;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MinimizedMetrics
+        {
+            internal uint Size;
+            internal int Width, HorizontalGap, VerticalGap, Arrange;
+        }
+
         internal delegate bool EnumWindow(IntPtr hwnd, IntPtr data);
 
         [DllImport("user32.dll")] internal static extern bool EnumWindows(EnumWindow callback, IntPtr data);
@@ -47,6 +54,8 @@ namespace WinNTDE
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll")] internal static extern IntPtr GetShellWindow();
         [DllImport("user32.dll")] private static extern bool SetShellWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetTaskmanWindow();
+        [DllImport("user32.dll")] private static extern bool SetTaskmanWindow(IntPtr hwnd);
         [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] internal static extern IntPtr GetLastActivePopup(IntPtr hwnd);
@@ -78,6 +87,8 @@ namespace WinNTDE
         [DllImport("user32.dll")] internal static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam,
             uint flags, uint timeout, out IntPtr result);
         [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint value, ref Rect rect, uint flags);
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+        private static extern bool SystemParametersInfo(uint action, uint value, ref MinimizedMetrics metrics, uint flags);
         [DllImport("user32.dll")] internal static extern bool DestroyIcon(IntPtr icon);
         [DllImport("user32.dll")] private static extern IntPtr CopyIcon(IntPtr icon);
         [DllImport("user32.dll")] private static extern IntPtr LoadIcon(IntPtr instance, IntPtr resource);
@@ -103,6 +114,24 @@ namespace WinNTDE
             return SystemParametersInfo(SetWorkAreaAction, 0, ref bounds, 2);
         }
 
+        // Return true only when we changed ARW_HIDE. Re-read on restore to preserve
+        // any changes to the size, spacing or arrangement made during the session.
+        internal static bool SetMinimizedWindowsHidden(bool hidden)
+        {
+            const uint GetMetrics = 0x002B, SetMetrics = 0x002C;
+            const int ArwHide = 0x0008;
+            var metrics = new MinimizedMetrics { Size = (uint)Marshal.SizeOf(typeof(MinimizedMetrics)) };
+            if (!SystemParametersInfo(GetMetrics, metrics.Size, ref metrics, 0)) return false;
+            int arrangement = hidden ? metrics.Arrange | ArwHide : metrics.Arrange & ~ArwHide;
+            if (metrics.Arrange == arrangement) return false;
+            metrics.Arrange = arrangement;
+
+            // No SPIF_UPDATEINIFILE: this is a temporary shell setting.
+            if (SystemParametersInfo(SetMetrics, metrics.Size, ref metrics, 0)) return true;
+            System.Diagnostics.Trace.TraceWarning("Could not change minimized window placement (error {0}).", Marshal.GetLastWin32Error());
+            return false;
+        }
+
         internal static void ExcludeFromAltTab(IntPtr hwnd)
         {
             const int ExtendedStyle = -20;
@@ -114,6 +143,17 @@ namespace WinNTDE
         {
             try { SetShellWindow(hwnd); }
             catch (EntryPointNotFoundException) { }
+        }
+
+        internal static void RegisterTaskbar(IntPtr hwnd)
+        {
+            // Without Explorer, Windows can ignore ARW_HIDE until a task window exists.
+            // Windows releases this registration when the taskbar HWND is destroyed.
+            try
+            {
+                if (GetTaskmanWindow() == IntPtr.Zero) SetTaskmanWindow(hwnd);
+            }
+            catch (EntryPointNotFoundException) { } // Optional, undocumented user32 exports.
         }
 
         internal static bool IsApplicationWindow(IntPtr hwnd)

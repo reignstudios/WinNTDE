@@ -49,6 +49,7 @@ namespace WinNTDE
         private ContextMenu openMenu;
         private NativeDesktop.Rect previousWork, lastScreen, bounds;
         private NativeDesktop.Rect? reservedShellWork;
+        private bool restoreMinimizedWindows;
         private IntPtr hwnd, desktop, activeApp, fullscreenWindow;
         private bool collapsed, positionPending, trayRefreshPending, mediaBusy, mediaRefreshPending, closed;
         private DateTime edgeSeen, mouseInside;
@@ -162,6 +163,7 @@ namespace WinNTDE
             Closed += (s, e) =>
             {
                 closed = true;
+                if (restoreMinimizedWindows) NativeDesktop.SetMinimizedWindowsHidden(false);
                 tray.IsOpen = mediaPopup.IsOpen = false;
                 taskRefresh.Stop();
                 edgeRefresh.Stop();
@@ -189,6 +191,8 @@ namespace WinNTDE
             HwndSource.FromHwnd(hwnd).AddHook(HandleMessage);
             if (app.IsShell)
             {
+                restoreMinimizedWindows = NativeDesktop.SetMinimizedWindowsHidden(true);
+                NativeDesktop.RegisterTaskbar(hwnd);
                 uint modifiers = SystemSettings.WindowsVersion >= new Version(6, 1) ? 0x4008u : 8u; // MOD_WIN | MOD_NOREPEAT
                 RegisterShortcut(RunKey, modifiers, 'R');
                 RegisterShortcut(LinksKey, modifiers, 'X');

@@ -173,7 +173,6 @@
     <XmlPeek XmlInputPath="@(ApplicationManifest)" Query="/*[local-name()='assembly']/*[local-name()='file']/@name">
       <Output TaskParameter="Result" ItemName="_ClickOnceFileNames" />
     </XmlPeek>
-    <Error Condition="!@(_ClickOnceFileNames->AnyHaveMetadataValue('Identity', 'WinNTDE.exe')) or !@(_ClickOnceFileNames->AnyHaveMetadataValue('Identity', 'WinNTDE.Activator.exe'))"
-           Text="ClickOnce must install WinNTDE.exe and WinNTDE.Activator.exe as files in the application folder." />
+    <Error Condition="!@(_ClickOnceFileNames-&gt;AnyHaveMetadataValue('Identity', 'WinNTDE.exe')) or !@(_ClickOnceFileNames-&gt;AnyHaveMetadataValue('Identity', 'WinNTDE.Activator.exe'))" Text="ClickOnce must install WinNTDE.exe and WinNTDE.Activator.exe as files in the application folder." />
   </Target>
 </Project>
