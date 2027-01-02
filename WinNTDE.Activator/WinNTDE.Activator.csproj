@@ -30,7 +30,7 @@
     <UpdateRequired>false</UpdateRequired>
     <MapFileExtensions>true</MapFileExtensions>
     <ApplicationRevision>0</ApplicationRevision>
-    <ApplicationVersion>1.1.0.0</ApplicationVersion>
+    <ApplicationVersion>1.2.0.0</ApplicationVersion>
     <UseApplicationTrust>false</UseApplicationTrust>
     <PublishWizardCompleted>true</PublishWizardCompleted>
     <BootstrapperEnabled>true</BootstrapperEnabled>
@@ -129,7 +129,8 @@
     <ProjectReference Include="..\WinNTDE\WinNTDE.csproj">
       <Project>{06688DBB-8777-472D-90A2-CA4A42C7A381}</Project>
       <Name>WinNTDE</Name>
-      <Private>true</Private>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <OutputItemType>WinNTDEShell</OutputItemType>
     </ProjectReference>
     <Content Include="..\WinNTDE\AutoHDR.exe">
       <Link>AutoHDR.exe</Link>
@@ -143,6 +144,16 @@
     </BootstrapperPackage>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- The shell is a separate executable. ClickOnce can omit it from the application
+       folder if it resolves the embedded Windows manifest as an assembly dependency. -->
+  <Target Name="IncludeWinNTDEShell" AfterTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <ContentWithTargetPath Include="@(WinNTDEShell)">
+        <TargetPath>WinNTDE.exe</TargetPath>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </ContentWithTargetPath>
+    </ItemGroup>
+  </Target>
   <!-- Keep the elevated Activator in the application folder as a file the launcher can open. -->
   <Target Name="PrepareClickOnceLauncher" BeforeTargets="_DeploymentComputeClickOnceManifestInfo" Condition="'$(GenerateClickOnceManifests)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <PropertyGroup>
@@ -157,5 +168,12 @@
       </_DeploymentManifestEntryPoint>
       <FileWrites Include="$(_ClickOnceLauncherPath)" />
     </ItemGroup>
+  </Target>
+  <Target Name="VerifyClickOnceExecutables" AfterTargets="GenerateApplicationManifest" Condition="'$(GenerateClickOnceManifests)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <XmlPeek XmlInputPath="@(ApplicationManifest)" Query="/*[local-name()='assembly']/*[local-name()='file']/@name">
+      <Output TaskParameter="Result" ItemName="_ClickOnceFileNames" />
+    </XmlPeek>
+    <Error Condition="!@(_ClickOnceFileNames->AnyHaveMetadataValue('Identity', 'WinNTDE.exe')) or !@(_ClickOnceFileNames->AnyHaveMetadataValue('Identity', 'WinNTDE.Activator.exe'))"
+           Text="ClickOnce must install WinNTDE.exe and WinNTDE.Activator.exe as files in the application folder." />
   </Target>
 </Project>
