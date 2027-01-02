@@ -20,9 +20,26 @@ namespace WinNTDE
         {
             InitializeComponent();
             NativeDesktop.ThemeWindow(this);
+            ProcessList.ContextMenu = App.Menu();
+            ProcessList.ContextMenuOpening += ProcessMenuOpening;
             ContentRendered += (s, e) => Run();
             timer.Tick += (s, e) => Run();
             Closed += (s, e) => { closed = true; timer.Stop(); };
+        }
+
+        private void ProcessMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            var item = DesktopFiles.ItemAt(e.OriginalSource);
+            var row = item == null ? null : item.Content as Row;
+            if (row == null && e.CursorLeft == -1) row = ProcessList.SelectedItem as Row;
+            if (row == null) { e.Handled = true; return; }
+            if (item != null && !item.IsSelected) ProcessList.SelectedItem = row;
+            var path = TaskManagerData.ProcessPath(row.Process.Id, row.Process.Created);
+            var menu = ProcessList.ContextMenu;
+            menu.Items.Clear();
+            var location = new MenuItem { Header = "Open file location", IsEnabled = !string.IsNullOrEmpty(path) };
+            location.Click += (s, args) => App.OpenFileLocation(this, path);
+            menu.Items.Add(location);
         }
 
         private void RefreshClicked(object sender, RoutedEventArgs e)
@@ -87,7 +104,7 @@ namespace WinNTDE
                         expanded.IntersectWith(snapshot.Apps.Select(group => group.Owner.Identity));
                         CpuUsage.Text = FormatPercent(updated.CpuPercent);
                         MemoryUsage.Text = FormatPercent(updated.MemoryPercent);
-                        MemoryTotal.Text = FormatMemoryTotal(updated.TotalMemory);
+                        MemoryTotal.Text = FormatMemoryTotal(updated.UsedMemory, updated.TotalMemory);
                         DiskUsage.Text = FormatPercent(updated.DiskActivePercent);
                         matches = RenderRows();
                     }
@@ -102,11 +119,11 @@ namespace WinNTDE
             return percent.HasValue ? percent.Value + "%" : "Unavailable";
         }
 
-        private static string FormatMemoryTotal(ulong total)
+        private static string FormatMemoryTotal(ulong used, ulong total)
         {
             if (total == 0) return string.Empty;
-            const double MiB = 1024 * 1024, GiB = MiB * 1024;
-            return total >= GiB ? string.Format("{0:0.#} GiB total", total / GiB) : string.Format("{0:0} MiB total", total / MiB);
+            const double gigabyte = 1024.0 * 1024 * 1024;
+            return string.Format("{0:0.0} / {1:0.#} GB used", used / gigabyte, total / gigabyte);
         }
 
         private string FormatProcessCount(int matches)
@@ -139,12 +156,16 @@ namespace WinNTDE
             foreach (var group in snapshot.Apps)
             {
                 bool ownerMatches = !filtering || Matches(group.Owner, query, pid);
-                var members = filtering ? group.Members.Where(process => Matches(process, query, pid)) : group.Members;
-                if (!ownerMatches && !members.Any()) continue;
+                var members = filtering ? group.Members.Where(process => Matches(process, query, pid)).ToList() : group.Members;
+                if (!ownerMatches && members.Count == 0) continue;
 
                 bool open = filtering || expanded.Contains(group.Owner.Identity);
                 rows.Add(new Row(group.Owner, group, false, open, canExpand: !filtering, contextOnly: !ownerMatches));
-                if (open) rows.AddRange(members.Select(process => new Row(process, null, true, false)));
+                if (open)
+                {
+                    for (int i = 0; i < members.Count; i++)
+                        rows.Add(new Row(members[i], null, true, false, lastChild: i == members.Count - 1));
+                }
             }
             rows.AddRange(snapshot.Background.Where(process => !filtering || Matches(process, query, pid))
                 .Select(process => new Row(process, null, false, false)));
@@ -163,14 +184,15 @@ namespace WinNTDE
         {
             internal readonly TaskManagerData.ProcessEntry Process;
             internal readonly TaskManagerData.Group Group;
-            private readonly bool child, expanded, canExpand;
+            private readonly bool child, expanded, canExpand, lastChild;
 
             internal Row(TaskManagerData.ProcessEntry process, TaskManagerData.Group group, bool child, bool expanded,
-                bool canExpand = false, bool contextOnly = false)
+                bool canExpand = false, bool contextOnly = false, bool lastChild = false)
             {
                 Process = process;
                 Group = group;
                 this.child = child;
+                this.lastChild = lastChild;
                 this.expanded = expanded;
                 this.canExpand = canExpand;
                 ContextOnly = contextOnly;
@@ -179,7 +201,10 @@ namespace WinNTDE
             public string Name { get { return Group == null ? Process.Executable : Process.WindowTitle; } }
             public string Executable { get { return Process.Executable; } }
             public int ProcessId { get { return Process.Id; } }
-            public Thickness Indent { get { return new Thickness(child ? 19 : 0, 0, 0, 0); } }
+            public string Memory { get { return Process.WorkingSet.HasValue ?
+                (Process.WorkingSet.Value / (1024.0 * 1024)).ToString("N1") + " MB" : "—"; } }
+            public Visibility BranchVisibility { get { return child ? Visibility.Visible : Visibility.Collapsed; } }
+            public Visibility ContinuationVisibility { get { return child && !lastChild ? Visibility.Visible : Visibility.Collapsed; } }
             public string Expander { get { return expanded ? "▾" : "▸"; } }
             public string ExpanderName { get { return (expanded ? "Collapse " : "Expand ") + Name; } }
             public bool ContextOnly { get; private set; }

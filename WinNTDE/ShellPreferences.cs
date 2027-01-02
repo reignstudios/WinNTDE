@@ -52,6 +52,7 @@ namespace WinNTDE
         internal bool AlignLeft { get; set; }
         internal bool AutoHide { get; set; }
         internal bool Thumbnails { get; set; }
+        internal bool ShowHidden { get; set; }
         internal bool Details { get; set; }
         internal string[] PinnedApps { get; set; }
         internal TaskbarApp[] TaskbarPins { get; set; } = new[] { TaskbarApp.Explorer };
@@ -71,6 +72,7 @@ namespace WinNTDE
                 AlignLeft = ReadBool(values, "AlignLeft", false);
                 AutoHide = ReadBool(values, "AutoHide", false);
                 Thumbnails = ReadBool(values, "Thumbnails", false);
+                ShowHidden = ReadBool(values, "ShowHidden", false);
                 Details = ReadBool(values, "Details", false);
                 var folders = values.Element("PinnedFolders");
                 if (folders != null) PinnedFolders = folders.Elements("Folder").Select(FolderPin.Read)
@@ -125,6 +127,7 @@ namespace WinNTDE
                 new XElement("SyncWindowsTheme", SyncWindowsTheme), new XElement("ShowDesktopIcons", ShowDesktopIcons),
                 new XElement("AlignLeft", AlignLeft), new XElement("AutoHide", AutoHide),
                 new XElement("Thumbnails", Thumbnails), new XElement("Details", Details),
+                new XElement("ShowHidden", ShowHidden),
                 new XElement("PinnedFolders", PinnedFolders.Select(pin => new XElement("Folder",
                     new XAttribute("Path", pin.Path), new XAttribute("Alias", pin.Alias)))),
                 new XElement("TaskbarPins", TaskbarPins.Select(pin => pin.SavePin())),

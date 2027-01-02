@@ -116,6 +116,11 @@ namespace WinNTDE
             new ExplorerWindow(path).Show();
         }
 
+        internal static void OpenFileLocation(Window owner, string path)
+        {
+            DesktopFiles.Try(owner, () => new ExplorerWindow(System.IO.Path.GetDirectoryName(path), path).Show());
+        }
+
         internal void ToggleTaskbarPin(Window owner, TaskbarApp target)
         {
             if (!target.CanTogglePin) return;

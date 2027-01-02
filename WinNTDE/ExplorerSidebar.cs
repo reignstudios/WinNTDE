@@ -117,9 +117,18 @@ namespace WinNTDE
             if (displayedFolders == app.Preferences.PinnedFolders) return;
             displayedFolders = app.Preferences.PinnedFolders;
             pinnedPlaces.Children.Clear();
-            foreach (var pin in displayedFolders.Where(p => PinTarget(p.Path) != null))
+            var pins = displayedFolders.Where(p => PinTarget(p.Path) != null).ToArray();
+            foreach (var pin in pins)
             {
-                var button = AddPlace(pinnedPlaces, pin.Alias, pin.Path);
+                var row = new DockPanel();
+                pinnedPlaces.Children.Add(row);
+                if (pins.Length > 1)
+                {
+                    AddPinMove(row, pin, 1, pin != pins[pins.Length - 1]);
+                    AddPinMove(row, pin, -1, pin != pins[0]);
+                }
+                var button = AddPlace(row, pin.Alias, pin.Path);
+                if (pins.Length > 1) button.Padding = new Thickness(4, 5, 4, 5);
                 button.ToolTip = pin.Alias + Environment.NewLine + pin.Path;
                 var menu = button.ContextMenu;
                 menu.Items.Add(new Separator());
@@ -131,6 +140,28 @@ namespace WinNTDE
                 }));
                 App.AddMenuItem(menu, "Unpin from sidebar", () => ToggleFolderPin(pin.Path));
             }
+        }
+
+        private void AddPinMove(DockPanel row, FolderPin pin, int step, bool enabled)
+        {
+            string label = "Move " + pin.Alias + (step < 0 ? " up" : " down");
+            var move = new Button { Style = (Style)FindResource("TabButton"), Content = step < 0 ? "↑" : "↓",
+                IsEnabled = enabled, ToolTip = label, Margin = new Thickness(0, 0, 0, 4) };
+            AutomationProperties.SetName(move, label);
+            DockPanel.SetDock(move, Dock.Right);
+            row.Children.Add(move);
+            move.Click += (s, e) =>
+            {
+                var pins = app.Preferences.PinnedFolders.ToList();
+                int index = pins.IndexOf(pin);
+                if (index < 0) return;
+                int target = index + step;
+                while (target >= 0 && target < pins.Count && PinTarget(pins[target].Path) == null) target += step;
+                if (target < 0 || target >= pins.Count) return;
+                pins[index] = pins[target];
+                pins[target] = pin;
+                DesktopFiles.Try(this, () => app.Preferences.SaveFolderPins(pins.ToArray()));
+            };
         }
 
         internal void RefreshDrives()

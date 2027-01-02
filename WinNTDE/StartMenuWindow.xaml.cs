@@ -236,6 +236,7 @@ namespace WinNTDE
             AddPowerAction(menu, "Shut down", () => SystemSettings.EndSession("s"));
             AddPowerAction(menu, "Restart", () => SystemSettings.EndSession("r"));
             AddPowerAction(menu, "Sleep", SystemSettings.Sleep);
+            AddPowerAction(menu, "Sign out", () => SystemSettings.EndSession("l"));
             openMenu = menu;
             menu.IsOpen = true;
         }

@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text;
 using System.Threading;
 
 namespace WinNTDE
@@ -15,6 +16,7 @@ namespace WinNTDE
         private const uint SnapshotProcesses = 2, ProcessTerminate = 1, Synchronize = 0x00100000;
         private const int NoMoreFiles = 18, InvalidParameter = 87;
         private static readonly uint QueryProcess = SystemSettings.WindowsVersion.Major >= 6 ? 0x1000u : 0x0400u;
+        private static readonly uint MemoryCounterSize = (uint)Marshal.SizeOf(typeof(ProcessMemory));
         private static readonly bool SupportsCriticalCheck = SystemSettings.WindowsVersion >= new Version(6, 3);
 
         internal sealed class ProcessEntry
@@ -22,6 +24,7 @@ namespace WinNTDE
             internal readonly Tuple<int, long> Identity;
             internal readonly int ParentId;
             internal readonly string Executable;
+            internal ulong? WorkingSet;
             internal string WindowTitle;
             internal int WindowOwnerId;
 
@@ -48,7 +51,7 @@ namespace WinNTDE
         internal sealed class Snapshot
         {
             internal int? CpuPercent, MemoryPercent, DiskActivePercent;
-            internal ulong TotalMemory;
+            internal ulong TotalMemory, UsedMemory;
             internal Group[] Apps;
             internal ProcessEntry[] Background;
         }
@@ -94,6 +97,7 @@ namespace WinNTDE
                     CpuPercent = cpu,
                     MemoryPercent = memoryAvailable ? (int?)memory.Load : null,
                     TotalMemory = memoryAvailable ? memory.TotalPhysical : 0,
+                    UsedMemory = memoryAvailable ? memory.TotalPhysical - memory.AvailablePhysical : 0,
                     DiskActivePercent = ReadDiskActivity(disk, diskStart),
                     Apps = groups.Values.OrderBy(group => group.Owner.WindowTitle, StringComparer.CurrentCultureIgnoreCase)
                         .ThenBy(group => group.Owner.Id).ToArray(),
@@ -134,7 +138,7 @@ namespace WinNTDE
             var trees = targets.Where(target => target.IncludeGroup && target.Process.CanEnd).ToArray();
             if (trees.Length != 0)
             {
-                var entries = ReadProcesses();
+                var entries = ReadProcesses(false);
                 var liveTrees = trees.Where(target => IsSameProcess(entries, target.Process)).Select(target => target.Process.Id).ToArray();
                 var owners = entries.Values.Where(process => process.WindowTitle != null).Select(process => process.Id).Union(liveTrees);
                 var groups = GroupProcesses(entries, owners);
@@ -201,7 +205,7 @@ namespace WinNTDE
             finally { CloseHandle(handle); }
         }
 
-        private static Dictionary<int, ProcessEntry> ReadProcesses()
+        private static Dictionary<int, ProcessEntry> ReadProcesses(bool includeMemory = true)
         {
             var entries = new Dictionary<int, ProcessEntry>();
             long snapshotStarted = DateTime.UtcNow.ToFileTimeUtc();
@@ -213,10 +217,12 @@ namespace WinNTDE
                 bool hasEntry = Process32First(snapshot, ref data);
                 while (hasEntry)
                 {
-                    long creation = GetCreationTime(data.Id);
+                    ulong? workingSet;
+                    long creation = ReadProcessInfo(data.Id, includeMemory, out workingSet);
                     // A reused PID can refer to a different process by the time its handle is opened.
                     if (creation > snapshotStarted) creation = 0;
-                    entries[data.Id] = new ProcessEntry(data.Id, data.ParentId, data.Executable, creation);
+                    entries[data.Id] = new ProcessEntry(data.Id, data.ParentId, data.Executable, creation)
+                        { WorkingSet = creation != 0 ? workingSet : null };
                     hasEntry = Process32Next(snapshot, ref data);
                 }
                 if (Marshal.GetLastWin32Error() != NoMoreFiles) throw new Win32Exception();
@@ -244,16 +250,53 @@ namespace WinNTDE
             return entries;
         }
 
-        private static long GetCreationTime(int id)
+        private static long ReadProcessInfo(int id, bool includeMemory, out ulong? workingSet)
         {
-            IntPtr process = OpenProcess(QueryProcess, false, id);
+            workingSet = null;
+            // XP also requires PROCESS_VM_READ for memory counters. Preserve identity
+            // checks when the extra access is unavailable.
+            bool legacy = includeMemory && SystemSettings.WindowsVersion.Major < 6;
+            IntPtr process = OpenProcess(legacy ? QueryProcess | 0x10u : QueryProcess, false, id);
+            if (process == IntPtr.Zero && legacy) process = OpenProcess(QueryProcess, false, id);
             if (process == IntPtr.Zero) return 0;
             try
             {
                 long creation, exit, kernel, user;
-                return GetProcessTimes(process, out creation, out exit, out kernel, out user) ? creation : 0;
+                if (!GetProcessTimes(process, out creation, out exit, out kernel, out user)) return 0;
+                ProcessMemory counters;
+                if (includeMemory && GetProcessMemoryInfo(process, out counters, MemoryCounterSize))
+                    workingSet = counters.WorkingSet.ToUInt64();
+                return creation;
             }
             finally { CloseHandle(process); }
+        }
+
+        internal static string ProcessPath(int id, long? expectedCreation = null)
+        {
+            if (id <= 0 || expectedCreation == 0) return null;
+            IntPtr process = OpenProcess(QueryProcess, false, id);
+            if (process == IntPtr.Zero) return null;
+            try
+            {
+                long created, exit, kernel, user;
+                if (expectedCreation.HasValue && (!GetProcessTimes(process, out created, out exit, out kernel, out user) ||
+                    created != expectedCreation.Value)) return null;
+                if (SystemSettings.WindowsVersion.Major < 6)
+                {
+                    using (var legacy = Process.GetProcessById(id))
+                        return legacy.MainModule?.FileName;
+                }
+                return ImagePath(process);
+            }
+            catch (Exception error) when (DesktopFiles.IsOperationError(error)) { return null; }
+            finally { CloseHandle(process); }
+        }
+
+        internal static string ImagePath(IntPtr process)
+        {
+            var path = new StringBuilder(1024);
+            int size = path.Capacity;
+            return QueryFullProcessImageName(process, 0, path, ref size) ? path.ToString() : null;
         }
 
         private static Dictionary<int, Group> GroupProcesses(Dictionary<int, ProcessEntry> entries, IEnumerable<int> owners)
@@ -293,6 +336,14 @@ namespace WinNTDE
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessMemory
+        {
+            internal uint Size, PageFaultCount;
+            internal UIntPtr PeakWorkingSet, WorkingSet, PeakPagedPool, PagedPool, PeakNonPagedPool,
+                NonPagedPool, Pagefile, PeakPagefile;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct MemoryStatus
         {
             internal uint Size, Load;
@@ -313,5 +364,8 @@ namespace WinNTDE
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
         [DllImport("kernel32.dll")] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
         [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+        [DllImport("psapi.dll")] private static extern bool GetProcessMemoryInfo(IntPtr process, out ProcessMemory counters, uint size);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
     }
 }

@@ -20,6 +20,7 @@ namespace WinNTDE
         private readonly App app = (App)Application.Current;
         private readonly List<string> history = new List<string>();
         private readonly TextBox address = new TextBox();
+        private readonly TextBox search = new TextBox { Padding = new Thickness(6, 4, 25, 4) };
         private readonly ListView files = new ListView { SelectionMode = SelectionMode.Extended, IsTextSearchEnabled = false };
         private readonly TextBlock status = new TextBlock { Margin = new Thickness(12, 6, 12, 6) };
         private readonly DispatcherTimer refresh = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -55,7 +56,14 @@ namespace WinNTDE
                 if (e.Key == Key.Enter) { Navigate(Environment.ExpandEnvironmentVariables(address.Text)); e.Handled = true; }
                 if (e.Key == Key.Escape) { address.Text = InRecycleBin ? RecycleBin.DisplayName : folder; files.Focus(); }
             };
-            navigation.Children.Add(address);
+            var fields = new Grid();
+            fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+            fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120, MaxWidth = 270 });
+            fields.Children.Add(address);
+            var searchBox = CreateSearchBox();
+            Grid.SetColumn(searchBox, 1);
+            fields.Children.Add(searchBox);
+            navigation.Children.Add(fields);
 
             var tools = new WrapPanel { Margin = new Thickness(8, 0, 8, 8) };
             DockPanel.SetDock(tools, Dock.Top);
@@ -134,6 +142,49 @@ namespace WinNTDE
             CreateView();
         }
 
+        private Grid CreateSearchBox()
+        {
+            var box = new Grid { Margin = new Thickness(6, 0, 0, 0) };
+            search.ToolTip = "Search this folder by name (Ctrl+F)";
+            System.Windows.Automation.AutomationProperties.SetName(search, "Search this folder");
+            box.Children.Add(search);
+            var hint = new TextBlock { Text = "Search", VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 0, 0, 0), IsHitTestVisible = false };
+            hint.SetResourceReference(ForegroundProperty, "Muted");
+            box.Children.Add(hint);
+            var clear = AddButton(box, "×", "Clear search", () => { search.Clear(); search.Focus(); });
+            clear.Style = (Style)window.FindResource("TabButton");
+            clear.HorizontalAlignment = HorizontalAlignment.Right;
+            clear.Margin = new Thickness(0, 0, 2, 0);
+            clear.Visibility = Visibility.Collapsed;
+            search.TextChanged += (s, e) =>
+            {
+                bool empty = search.Text.Length == 0;
+                hint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+                clear.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+                if (!pending) ApplySearch();
+            };
+            search.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape) search.Clear();
+                else if (e.Key == Key.Enter && files.Items.Count > 0) files.SelectedIndex = 0;
+                else return;
+                files.Focus();
+                e.Handled = true;
+            };
+            return box;
+        }
+
+        private void ApplySearch()
+        {
+            if (files.ItemsSource == null) return;
+            dragItems = null;
+            string query = search.Text.Trim();
+            files.Items.Filter = query.Length == 0 ? null : new Predicate<object>(item =>
+                ((FileEntry)item).Name.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
+            UpdateStatus();
+        }
+
         internal void Activate(ScrollViewer sidebar)
         {
             sidebarHost.Child = sidebar;
@@ -203,18 +254,19 @@ namespace WinNTDE
         {
             bool details = app.Preferences.Details;
             bool thumbnails = app.Preferences.Thumbnails;
-            if (details == shownDetails && thumbnails == shownThumbnails) return;
+            if (details == shownDetails && thumbnails == shownThumbnails && app.Preferences.ShowHidden == shownHidden) return;
             CreateView();
             refreshNeeded = false;
             Reload();
         }
 
-        private bool shownDetails, shownThumbnails;
+        private bool shownDetails, shownThumbnails, shownHidden;
 
         private void CreateView()
         {
             shownDetails = app.Preferences.Details;
             shownThumbnails = app.Preferences.Thumbnails;
+            shownHidden = app.Preferences.ShowHidden;
             var row = new FrameworkElementFactory(typeof(StackPanel));
             row.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
             var icon = new FrameworkElementFactory(typeof(Image));
@@ -222,6 +274,7 @@ namespace WinNTDE
             icon.SetValue(HeightProperty, shownThumbnails ? 44.0 : 22.0);
             icon.SetValue(MarginProperty, new Thickness(2, 2, 8, 2));
             icon.SetBinding(Image.SourceProperty, new Binding("Icon"));
+            icon.SetBinding(OpacityProperty, new Binding("IconOpacity"));
             row.AppendChild(icon);
             var name = new FrameworkElementFactory(typeof(TextBlock));
             name.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -250,6 +303,9 @@ namespace WinNTDE
             thumbnails.Click += (s, e) => { app.Preferences.Thumbnails = thumbnails.IsChecked; app.SavePreferences(window); };
             menu.Items.Add(new Separator());
             menu.Items.Add(thumbnails);
+            var hidden = new MenuItem { Header = "Show hidden files", IsCheckable = true, IsChecked = app.Preferences.ShowHidden };
+            hidden.Click += (s, e) => { app.Preferences.ShowHidden = hidden.IsChecked; app.SavePreferences(window); };
+            menu.Items.Add(hidden);
             menu.PlacementTarget = button;
             menu.IsOpen = true;
         }
@@ -304,6 +360,7 @@ namespace WinNTDE
             int generation = ++request;
             bool thumbnails = app.Preferences.Thumbnails;
             bool details = app.Preferences.Details;
+            bool showHidden = app.Preferences.ShowHidden;
             bool recycle = path == RecycleBin.Location;
             pending = true;
             UpdateCommands();
@@ -313,7 +370,7 @@ namespace WinNTDE
                 try
                 {
                     if (generation != request) return;
-                    var source = recycle ? RecycleBin.Read(details) : DesktopFiles.ReadFolder(path, thumbnails, details);
+                    var source = recycle ? RecycleBin.Read(details) : DesktopFiles.ReadFolder(path, thumbnails, details, showHidden);
                     var entries = source.TakeWhile(item => generation == request)
                         .OrderByDescending(item => item.IsFolder)
                         .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -322,17 +379,19 @@ namespace WinNTDE
                     {
                         if (generation != request) return;
                         pending = false;
-                        if (IsSelected && (details != app.Preferences.Details || thumbnails != app.Preferences.Thumbnails))
+                        if (IsSelected && (details != app.Preferences.Details || thumbnails != app.Preferences.Thumbnails ||
+                            showHidden != app.Preferences.ShowHidden))
                         {
                             LoadFolder(path, index, selectPath);
                             return;
                         }
                         CommitFolder(path, index, entries);
                         if (selectPath == null) return;
-                        var renamed = entries.FirstOrDefault(item => string.Equals(item.Path, selectPath, StringComparison.Ordinal));
-                        if (renamed == null) return;
-                        files.SelectedItem = renamed;
-                        files.ScrollIntoView(renamed);
+                        var target = entries.FirstOrDefault(item => string.Equals(item.Path, selectPath, StringComparison.OrdinalIgnoreCase));
+                        if (target == null) return;
+                        if (!files.Items.Contains(target)) search.Clear();
+                        files.SelectedItem = target;
+                        files.ScrollIntoView(target);
                     }));
                 }
                 catch (Exception error) when (DesktopFiles.IsOperationError(error) ||
@@ -344,6 +403,7 @@ namespace WinNTDE
                         if (generation != request) return;
                         pending = false;
                         address.Text = (folder ?? path) == RecycleBin.Location ? RecycleBin.DisplayName : folder ?? path;
+                        ApplySearch();
                         UpdateCommands();
                         status.Text = error.Message;
                     }));
@@ -361,6 +421,7 @@ namespace WinNTDE
         private void CommitFolder(string path, int index, FileEntry[] entries)
         {
             bool changed = !string.Equals(folder, path, StringComparison.OrdinalIgnoreCase);
+            if (changed && folder != null) search.Clear();
             var selected = new HashSet<string>(Selection().Select(item => item.Path), StringComparer.OrdinalIgnoreCase);
             folder = path;
             if (index >= 0) historyIndex = index;
@@ -374,8 +435,9 @@ namespace WinNTDE
             address.Text = InRecycleBin ? RecycleBin.DisplayName : path;
             SetCaption(path);
             files.ItemsSource = entries;
+            ApplySearch();
             if (!changed)
-                foreach (var item in entries.Where(item => selected.Contains(item.Path))) files.SelectedItems.Add(item);
+                foreach (var item in files.Items.Cast<FileEntry>().Where(item => selected.Contains(item.Path))) files.SelectedItems.Add(item);
             else WatchFolder(InRecycleBin ? null : path);
             back.IsEnabled = historyIndex > 0;
             forward.IsEnabled = historyIndex + 1 < history.Count;
@@ -424,7 +486,8 @@ namespace WinNTDE
         private void UpdateStatus()
         {
             int total = files.Items.Count, count = files.SelectedItems.Count;
-            status.Text = InRecycleBin && total == 0 ? "The Recycle Bin is empty." :
+            status.Text = total == 0 && !string.IsNullOrWhiteSpace(search.Text) ? "No matching items." :
+                InRecycleBin && total == 0 ? "The Recycle Bin is empty." :
                 total + (total == 1 ? " item" : " items") + (count == 0 ? "" : "   ·   " + count + " selected");
             UpdateCommands();
         }
@@ -681,7 +744,7 @@ namespace WinNTDE
 
         internal void HandleNameInput(TextCompositionEventArgs e)
         {
-            if (pending || fileOperation || address.IsKeyboardFocusWithin || files.Items.Count == 0 ||
+            if (pending || fileOperation || address.IsKeyboardFocusWithin || search.IsKeyboardFocusWithin || files.Items.Count == 0 ||
                 (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0) return;
             string text = e.Text;
             if (!(text.Length == 1 || (text.Length == 2 && char.IsSurrogatePair(text, 0))) || !char.IsLetterOrDigit(text, 0)) return;
@@ -712,10 +775,11 @@ namespace WinNTDE
                 if (!e.IsRepeat) app.OpenExplorer(folder ?? DesktopFiles.Home);
             }
             else if (modifiers == ModifierKeys.Control && key == Key.L) { address.Focus(); address.SelectAll(); }
+            else if (modifiers == ModifierKeys.Control && key == Key.F) { search.Focus(); search.SelectAll(); }
             else if (modifiers == ModifierKeys.Alt && key == Key.Left) Travel(-1);
             else if (modifiers == ModifierKeys.Alt && key == Key.Right) Travel(1);
             else if (modifiers == ModifierKeys.Alt && key == Key.Up) Up();
-            else if (address.IsKeyboardFocusWithin) return;
+            else if (address.IsKeyboardFocusWithin || search.IsKeyboardFocusWithin) return;
             else if (key == Key.Delete && (modifiers == ModifierKeys.None || modifiers == ModifierKeys.Shift))
             {
                 if (!e.IsRepeat)

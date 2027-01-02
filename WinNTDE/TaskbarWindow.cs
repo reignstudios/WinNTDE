@@ -100,7 +100,6 @@ namespace WinNTDE
             };
             group.Children.Add(taskScroll);
 
-            right.Margin = new Thickness(0, 0, 8, 0);
             right.VerticalAlignment = VerticalAlignment.Center;
             bar.Children.Add(right);
             trayButton = IconButton("⌃", "Notification area");
@@ -136,6 +135,11 @@ namespace WinNTDE
             clock = new Button { Margin = new Thickness(4, 0, 0, 0), MinWidth = 65, Padding = new Thickness(8, 3, 8, 3) };
             clock.Click += (s, e) => OpenClock();
             right.Children.Add(clock);
+            var showDesktop = new Button { Width = 12, Height = BarHeight - 1, Padding = new Thickness(0),
+                Margin = new Thickness(5, 0, 0, 0), ToolTip = "Show desktop (Win+D)" };
+            System.Windows.Automation.AutomationProperties.SetName(showDesktop, "Show desktop");
+            showDesktop.Click += (s, e) => ToggleDesktop();
+            right.Children.Add(showDesktop);
 
             tray = CreatePopup(trayButton, trayIcons);
             var mediaPanel = new StackPanel { MinWidth = 210, MaxWidth = 380 };
@@ -180,6 +184,7 @@ namespace WinNTDE
         {
             base.OnSourceInitialized(e);
             hwnd = new WindowInteropHelper(this).Handle;
+            NativeDesktop.ExcludeFromAltTab(hwnd);
             desktop = new WindowInteropHelper(app.MainWindow).Handle;
             HwndSource.FromHwnd(hwnd).AddHook(HandleMessage);
             if (app.IsShell)

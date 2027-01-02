@@ -9,17 +9,23 @@ namespace WinNTDE
 {
     internal sealed partial class ExplorerWindow : Window
     {
+        public static readonly RoutedCommand MoveTab = new RoutedCommand();
         private readonly App app = (App)Application.Current;
         private readonly ScrollViewer sidebar;
         private ExplorerTab active;
         private bool closed;
 
-        internal ExplorerWindow(string initialPath)
+        internal ExplorerWindow(string initialPath, string selectPath = null)
         {
             InitializeComponent();
             NativeDesktop.ThemeWindow(this);
             Icon = DesktopFiles.FolderIcon;
             sidebar = CreateSidebar();
+            CommandBindings.Add(new CommandBinding(MoveTab, MoveCurrentTab, (s, e) =>
+            {
+                int index = NeighborIndex(e.Parameter);
+                e.CanExecute = active != null && index >= 0 && index < Tabs.Items.Count;
+            }));
             app.Preferences.Changed += PreferencesChanged;
             PreviewKeyDown += HandleKeys;
             PreviewTextInput += (s, e) => active?.HandleNameInput(e);
@@ -29,7 +35,9 @@ namespace WinNTDE
                 app.Preferences.Changed -= PreferencesChanged;
                 foreach (ExplorerTab tab in Tabs.Items) tab.Dispose();
             };
-            AddTab().Navigate(string.IsNullOrEmpty(initialPath) ? DesktopFiles.Home : initialPath);
+            var first = AddTab();
+            if (selectPath == null) first.Navigate(string.IsNullOrEmpty(initialPath) ? DesktopFiles.Home : initialPath);
+            else first.LoadFolder(initialPath, -1, selectPath);
         }
 
         private ExplorerTab AddTab()
@@ -38,6 +46,24 @@ namespace WinNTDE
             Tabs.Items.Add(tab);
             Tabs.SelectedItem = tab;
             return tab;
+        }
+
+        private int NeighborIndex(object direction)
+        {
+            return Tabs.SelectedIndex + (Equals(direction, "Left") ? -1 : 1);
+        }
+
+        private void MoveCurrentTab(object sender, ExecutedRoutedEventArgs e)
+        {
+            int index = Tabs.SelectedIndex;
+            int neighbor = NeighborIndex(e.Parameter);
+            if (index < 0 || neighbor < 0 || neighbor >= Tabs.Items.Count) return;
+            // Move the neighbor so the selected tab stays attached to its sidebar and file list.
+            object other = Tabs.Items[neighbor];
+            Tabs.Items.RemoveAt(neighbor);
+            Tabs.Items.Insert(index, other);
+            CommandManager.InvalidateRequerySuggested();
+            active.BringIntoView();
         }
 
         internal void OpenTab(string path)
@@ -60,6 +86,7 @@ namespace WinNTDE
                 Tabs.SelectedIndex = index + 1 < Tabs.Items.Count ? index + 1 : index - 1;
             }
             Tabs.Items.Remove(tab);
+            CommandManager.InvalidateRequerySuggested();
             tab.Dispose();
         }
 
@@ -70,6 +97,7 @@ namespace WinNTDE
             active = Tabs.SelectedItem as ExplorerTab;
             if (active == null) return;
             active.Activate(sidebar);
+            CommandManager.InvalidateRequerySuggested();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
                 if (closed || active == null) return;

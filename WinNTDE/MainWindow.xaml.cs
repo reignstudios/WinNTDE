@@ -78,6 +78,7 @@ namespace WinNTDE
         {
             base.OnSourceInitialized(e);
             hwnd = new WindowInteropHelper(this).Handle;
+            NativeDesktop.ExcludeFromAltTab(hwnd);
             HwndSource.FromHwnd(hwnd).AddHook(HandleMessage);
             if (app.IsShell)
             {

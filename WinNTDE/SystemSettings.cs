@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -57,6 +58,7 @@ namespace WinNTDE
             public string Name { get; set; }
             public string Version { get; set; }
             public string Publisher { get; set; }
+            public string InstalledOn { get; set; }
             internal string Command { get; set; }
         }
 
@@ -213,12 +215,17 @@ namespace WinNTDE
                         if (Equals(entry.GetValue("WindowsInstaller"), 1) && Guid.TryParse(id, out msi))
                             command = "msiexec.exe /x " + msi.ToString("B");
                         if (Equals(entry.GetValue("NoRemove"), 1)) command = null;
+                        DateTime date;
+                        string installed = Convert.ToString(entry.GetValue("InstallDate"), CultureInfo.InvariantCulture);
                         apps.Add(new InstalledApp { Name = name, Version = entry.GetValue("DisplayVersion") as string,
+                            InstalledOn = DateTime.TryParseExact(installed, new[] { "yyyyMMdd", "yyyy-MM-dd" },
+                                CultureInfo.InvariantCulture, DateTimeStyles.None, out date) ? date.ToShortDateString() : null,
                             Publisher = entry.GetValue("Publisher") as string, Command = command });
                     }
                 }
             }
-            return apps.GroupBy(item => Tuple.Create(item.Name, item.Version, item.Command)).Select(group => group.First())
+            return apps.GroupBy(item => Tuple.Create(item.Name, item.Version, item.Command))
+                .Select(group => group.FirstOrDefault(item => item.InstalledOn != null) ?? group.First())
                 .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
         }
 

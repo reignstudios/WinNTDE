@@ -96,13 +96,13 @@ namespace WinNTDE
                 CloseButtonPopups();
                 if (group.Items.Count == 0) LaunchTask(group.App);
                 else if (group.Items.Count == 1) ActivateItem(group.Items[0]);
-                else ShowGroupMenu(group, true);
+                else CreateGroupMenu(group, true).IsOpen = true;
             };
             button.PreviewMouseRightButtonUp += (s, e) =>
             {
                 e.Handled = true;
                 CloseButtonPopups();
-                ShowGroupMenu(group, false);
+                CreateGroupMenu(group, false).IsOpen = true;
             };
             button.PreviewMouseUp += (s, e) =>
             {
@@ -130,7 +130,7 @@ namespace WinNTDE
             if (NativeDesktop.WindowProcess(item.Window) == item.Process) ToggleTask(item.Window);
         }
 
-        private void ShowGroupMenu(TaskGroup group, bool windowsOnly)
+        private ContextMenu CreateGroupMenu(TaskGroup group, bool windowsOnly)
         {
             var menu = CreateButtonMenu(group.Button);
             foreach (var item in group.Items)
@@ -140,15 +140,32 @@ namespace WinNTDE
                 choice.Click += (s, e) => ActivateItem(item);
                 menu.Items.Add(choice);
             }
-            if (!windowsOnly && group.App.CanLaunch)
+            if (!windowsOnly)
             {
-                if (group.Items.Count != 0) menu.Items.Add(new Separator());
-                App.AddMenuItem(menu, "Open " + group.App.Name, () => LaunchTask(group.App));
+                var items = group.Items.ToArray();
+                if (items.Length != 0) menu.Items.Add(new Separator());
+                if (group.App.CanLaunch)
+                    App.AddMenuItem(menu, "Open " + group.App.Name, () => LaunchTask(group.App));
+                string path = group.App.FileLocation;
+                if (path == null && items.Length != 0 && NativeDesktop.WindowProcess(items[0].Window) == items[0].Process)
+                    path = TaskManagerData.ProcessPath(TaskbarApp.AppProcess(items[0].Window, items[0].Process));
+                if (!string.IsNullOrEmpty(path))
+                    App.AddMenuItem(menu, "Open file location", () => App.OpenFileLocation(this, path));
                 if (group.App.CanTogglePin)
                     App.AddMenuItem(menu, group.Pinned ? "Unpin from taskbar" : "Pin to taskbar",
                         () => app.ToggleTaskbarPin(this, group.App));
+                if (items.Length != 0)
+                    App.AddMenuItem(menu, items.Length == 1 ? "Close window" : "Close all windows", () => CloseWindows(items));
             }
-            menu.IsOpen = true;
+            return menu;
+        }
+
+        private static void CloseWindows(TaskItem[] items)
+        {
+            const uint Close = 0x0010; // WM_CLOSE preserves each application's save prompts.
+            foreach (var item in items)
+                if (item.Process != 0 && NativeDesktop.WindowProcess(item.Window) == item.Process)
+                    NativeDesktop.PostMessage(item.Window, Close, IntPtr.Zero, IntPtr.Zero);
         }
 
         private void RefreshGroups(IntPtr current)

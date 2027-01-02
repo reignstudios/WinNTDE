@@ -68,6 +68,7 @@ namespace WinNTDE
         [DllImport("user32.dll")] internal static extern bool SendNotifyMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr hwnd, out int process);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
         [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
@@ -100,6 +101,13 @@ namespace WinNTDE
         {
             // SPIF_SENDCHANGE notifies maximized windows without persisting the session work area.
             return SystemParametersInfo(SetWorkAreaAction, 0, ref bounds, 2);
+        }
+
+        internal static void ExcludeFromAltTab(IntPtr hwnd)
+        {
+            const int ExtendedStyle = -20;
+            int style = GetWindowLong(hwnd, ExtendedStyle);
+            SetWindowLong(hwnd, ExtendedStyle, (style | ToolWindow) & ~AppWindow);
         }
 
         internal static void RegisterShell(IntPtr hwnd)

@@ -19,7 +19,7 @@ namespace WinNTDE
     internal sealed class SettingsWindow : Window
     {
         private static readonly string[] Pages =
-            { "Personalization", "Taskbar", "Display", "Audio", "Power", "Installed Apps", "Windows Update", "Wi-Fi", "Bluetooth", "About" };
+            { "Personalization", "Taskbar", "Display", "Audio", "Power", "Installed Apps", "Windows Update", "Network", "Wi-Fi", "Bluetooth", "About" };
 
         private readonly App app;
         private readonly ListBox pages = new ListBox();
@@ -105,6 +105,7 @@ namespace WinNTDE
                 case "Power": Power(); break;
                 case "Installed Apps": InstalledApps(); break;
                 case "Windows Update": WindowsUpdate(); break;
+                case "Network": AddButton("Network Connections", OpenNetworkConnections); break;
                 case "Wi-Fi": Wifi(); break;
                 case "Bluetooth": Bluetooth(); break;
                 case "About": About(); break;
@@ -363,7 +364,7 @@ namespace WinNTDE
                 }
             }
 
-            AddText("Output volume", 13, FontWeights.SemiBold);
+            var volumeLabel = AddText("Output volume", 13, FontWeights.SemiBold);
             var volume = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true,
                 Width = 225, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6), IsEnabled = false };
             System.Windows.Automation.AutomationProperties.SetName(volume, "Output volume");
@@ -373,6 +374,8 @@ namespace WinNTDE
             var volumeStatus = AddStatus();
             Run(null, volumeStatus, "Reading output volume…", AudioDevices.Volume, value =>
             {
+                volumeLabel.SetBinding(TextBlock.TextProperty, new Binding("Value")
+                    { Source = volume, StringFormat = "Output volume   {0:0}%" });
                 volume.Value = Math.Round(value * 100);
                 volume.IsEnabled = apply.IsEnabled = true;
             });
@@ -398,25 +401,20 @@ namespace WinNTDE
                 });
             }
             AddButton("Windows power options", () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenControl("powercfg.cpl")));
-            var actions = AddActions();
-            foreach (var pair in new[] { new { Label = "Sleep", Option = "" }, new { Label = "Sign out", Option = "l" },
-                new { Label = "Restart", Option = "r" }, new { Label = "Shut down", Option = "s" } })
-            {
-                actions.Children.Add(MakeButton(pair.Label, () => App.ConfirmPowerAction(this, pair.Label,
-                    () => { if (pair.Option == "") SystemSettings.Sleep(); else SystemSettings.EndSession(pair.Option); })));
-            }
         }
 
         private void InstalledApps()
         {
-            var filter = new TextBox { Margin = new Thickness(0, 0, 0, 8), MaxWidth = 350, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var filter = new TextBox { Margin = new Thickness(0, 0, 0, 8), Width = 350, HorizontalAlignment = HorizontalAlignment.Left };
+            filter.SetBinding(MaxWidthProperty, new Binding("ActualWidth") { Source = content });
             System.Windows.Automation.AutomationProperties.SetName(filter, "Search installed apps");
             AddText("Search installed apps");
             content.Children.Add(filter);
             var view = new GridView();
-            view.Columns.Add(new GridViewColumn { Header = "Name", Width = 225, DisplayMemberBinding = new Binding("Name") });
-            view.Columns.Add(new GridViewColumn { Header = "Version", Width = 105, DisplayMemberBinding = new Binding("Version") });
-            view.Columns.Add(new GridViewColumn { Header = "Publisher", Width = 165, DisplayMemberBinding = new Binding("Publisher") });
+            view.Columns.Add(new GridViewColumn { Header = "Name", Width = 200, DisplayMemberBinding = new Binding("Name") });
+            view.Columns.Add(new GridViewColumn { Header = "Version", Width = 95, DisplayMemberBinding = new Binding("Version") });
+            view.Columns.Add(new GridViewColumn { Header = "Publisher", Width = 140, DisplayMemberBinding = new Binding("Publisher") });
+            view.Columns.Add(new GridViewColumn { Header = "Installed on", Width = 105, DisplayMemberBinding = new Binding("InstalledOn") });
             var list = new ListView { View = view, Height = 240, Margin = new Thickness(0, 0, 0, 10) };
             content.Children.Add(list);
             var actions = AddActions();
@@ -426,12 +424,6 @@ namespace WinNTDE
             actions.Children.Add(uninstall);
             var refresh = MakeButton("Refresh", null);
             actions.Children.Add(refresh);
-            actions.Children.Add(MakeButton("Windows installed apps", () => DesktopFiles.LaunchAsync(this, () =>
-            {
-                if (SystemSettings.WindowsVersion.Major >= 10)
-                    using (Process.Start("ms-settings:appsfeatures")) { }
-                else SystemSettings.OpenControl("appwiz.cpl");
-            })));
             var entries = new SystemSettings.InstalledApp[0];
             Action applyFilter = () =>
             {
@@ -547,6 +539,11 @@ namespace WinNTDE
             return dialog.ShowDialog() == true;
         }
 
+        private void OpenNetworkConnections()
+        {
+            DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenControl("ncpa.cpl"));
+        }
+
         private void Wifi()
         {
             var wifi = new CheckBox { Content = "Wi-Fi", HorizontalAlignment = HorizontalAlignment.Left,
@@ -561,8 +558,7 @@ namespace WinNTDE
             actions.Children.Add(connect);
             actions.Children.Add(disconnect);
             actions.Children.Add(scan);
-            actions.Children.Add(MakeButton("Windows network settings",
-                () => DesktopFiles.LaunchAsync(this, () => SystemSettings.OpenControl("ncpa.cpl"))));
+            actions.Children.Add(MakeButton("Windows network settings", OpenNetworkConnections));
             var status = AddStatus();
             Wireless.WifiRadioState? radioState = null;
             bool busy = false;

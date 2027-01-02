@@ -9,7 +9,7 @@
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition/>
-                    <ColumnDefinition Width="1.4*"/>
+                    <ColumnDefinition Width="1.8*"/>
                     <ColumnDefinition/>
                 </Grid.ColumnDefinitions>
                 <StackPanel>
@@ -18,10 +18,10 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Margin="0,0,16,0">
                     <TextBlock Text="RAM usage" Foreground="{DynamicResource Muted}"/>
-                    <StackPanel Orientation="Horizontal">
+                    <WrapPanel>
                         <TextBlock x:Name="MemoryUsage" Text="—" FontSize="23" FontWeight="SemiBold" AutomationProperties.Name="RAM usage"/>
                         <TextBlock x:Name="MemoryTotal" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
-                    </StackPanel>
+                    </WrapPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Text="C: disk activity" Foreground="{DynamicResource Muted}"/>
@@ -53,10 +53,20 @@
                     <GridViewColumn Header="Process" Width="410">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
-                                <DockPanel Margin="{Binding Indent}" LastChildFill="True">
-                                    <Button Content="{Binding Expander}" Visibility="{Binding ExpanderVisibility}"
-                                            AutomationProperties.Name="{Binding ExpanderName}" Click="ToggleGroup"
-                                            Width="23" Height="22" MinHeight="0" Padding="0" Margin="0,0,6,0"/>
+                                <DockPanel LastChildFill="True">
+                                    <Grid Margin="0,0,6,0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition/>
+                                            <RowDefinition/>
+                                        </Grid.RowDefinitions>
+                                        <Border Width="28" Margin="11,-4,0,0" BorderBrush="{DynamicResource Muted}" BorderThickness="1,0,0,1"
+                                                Visibility="{Binding BranchVisibility}"/>
+                                        <Border Grid.Row="1" Margin="11,0,0,-4" BorderBrush="{DynamicResource Muted}" BorderThickness="1,0,0,0"
+                                                Visibility="{Binding ContinuationVisibility}"/>
+                                        <Button Content="{Binding Expander}" Visibility="{Binding ExpanderVisibility}"
+                                                AutomationProperties.Name="{Binding ExpanderName}" Click="ToggleGroup"
+                                                Grid.RowSpan="2" Width="23" Height="22" MinHeight="0" Padding="0"/>
+                                    </Grid>
                                     <TextBlock Text="{Binding Name}" ToolTip="{Binding Executable}" VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis" Margin="0,3">
                                         <TextBlock.Style>
@@ -74,6 +84,13 @@
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
                     <GridViewColumn Header="PID" Width="80" DisplayMemberBinding="{Binding ProcessId}"/>
+                    <GridViewColumn Header="RAM" Width="110">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Memory}" TextAlignment="Right" ToolTip="Process working set"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
                 </GridView>
             </ListView.View>
         </ListView>

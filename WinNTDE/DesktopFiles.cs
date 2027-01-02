@@ -28,6 +28,7 @@ namespace WinNTDE
         {
             Path = info.FullName;
             IsFolder = info is DirectoryInfo;
+            IsHidden = (info.Attributes & FileAttributes.Hidden) != 0;
             Name = info.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase) && !IsFolder
                 ? System.IO.Path.GetFileNameWithoutExtension(info.Name) : info.Name;
             this.thumbnails = thumbnails;
@@ -54,6 +55,8 @@ namespace WinNTDE
         }
 
         public string Name { get; private set; }
+        private bool IsHidden { get; set; }
+        public double IconOpacity { get { return IsHidden ? 0.55 : 1; } }
         public string Path { get; private set; }
         public string Kind { get; private set; }
         public string Modified { get; private set; }
@@ -136,10 +139,11 @@ namespace WinNTDE
         private static extern bool MoveFileEx(string source, string destination, uint flags);
         [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
 
-        internal static IEnumerable<FileEntry> ReadFolder(string path, bool thumbnails, bool details = false)
+        internal static IEnumerable<FileEntry> ReadFolder(string path, bool thumbnails, bool details = false, bool showHidden = false)
         {
+            var excluded = showHidden ? FileAttributes.System : FileAttributes.Hidden | FileAttributes.System;
             return new DirectoryInfo(path).EnumerateFileSystemInfos()
-                .Where(info => (info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
+                .Where(info => (info.Attributes & excluded) == 0)
                 .Select(info => new FileEntry(info, thumbnails, details));
         }
 
