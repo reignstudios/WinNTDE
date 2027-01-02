@@ -16,7 +16,7 @@ namespace WinNTDE
     internal static class SystemSettings
     {
         internal static readonly Version WindowsVersion = Environment.OSVersion.Version;
-        private const int DmOrientation = 0x80, DmWidth = 0x80000, DmHeight = 0x100000;
+        private const int DmOrientation = 0x80, DmWidth = 0x80000, DmHeight = 0x100000, DmFrequency = 0x400000;
         private const string WinlogonKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
         private const string ExplorerExecutable = "explorer.exe";
 
@@ -42,7 +42,14 @@ namespace WinNTDE
         internal sealed class Resolution
         {
             internal int Width, Height;
+            internal ILookup<int, int> RatesByOrientation;
             public override string ToString() { return Width + " × " + Height; }
+        }
+
+        internal sealed class RefreshRate
+        {
+            internal int Hertz;
+            public override string ToString() { return Hertz > 1 ? Hertz + " Hz" : "Display default"; }
         }
 
         internal sealed class PowerPlan
@@ -70,7 +77,7 @@ namespace WinNTDE
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern bool EnumDisplaySettings(string device, int index, ref DisplayMode mode);
+        private static extern bool EnumDisplaySettingsEx(string device, int index, ref DisplayMode mode, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int ChangeDisplaySettingsEx(string device, ref DisplayMode mode, IntPtr window, uint flags, IntPtr parameters);
         [DllImport("kernel32.dll")] private static extern bool GetSystemPowerStatus(out PowerStatus status);
@@ -94,22 +101,35 @@ namespace WinNTDE
         internal static DisplayMode CurrentMode()
         {
             var mode = NewMode();
-            if (!EnumDisplaySettings(null, -1, ref mode)) throw new InvalidOperationException("Windows could not read the primary display mode.");
+            if (!EnumDisplaySettingsEx(null, -1, ref mode, 0)) throw new InvalidOperationException("Windows could not read the primary display mode.");
             return mode;
         }
 
         internal static Resolution[] Resolutions(DisplayMode current)
         {
-            var sizes = new HashSet<Tuple<int, int>>();
-            sizes.Add(ToLandscape(current));
-            var mode = NewMode();
-            for (int index = 0; EnumDisplaySettings(null, index, ref mode); index++)
+            // EDS_ROTATEDMODE includes portrait and flipped modes without exposing raw, unsupported modes.
+            uint flags = 4;
+            var modes = new List<DisplayMode> { current };
+            for (int index = 0; ; index++)
             {
-                if (mode.Bits >= 24) sizes.Add(ToLandscape(mode));
-                mode = NewMode();
+                var mode = NewMode();
+                if (!EnumDisplaySettingsEx(null, index, ref mode, flags))
+                {
+                    if (index != 0) break;
+                    // Older drivers may only enumerate the current orientation.
+                    flags = 0;
+                    if (!EnumDisplaySettingsEx(null, index, ref mode, flags)) break;
+                }
+                if (mode.Bits >= 24 || mode.Bits == current.Bits) modes.Add(mode);
             }
-            return sizes.OrderByDescending(size => size.Item1).ThenByDescending(size => size.Item2)
-                .Select(size => new Resolution { Width = size.Item1, Height = size.Item2 }).ToArray();
+            return modes.GroupBy(ToLandscape)
+                .OrderByDescending(group => group.Key.Item1).ThenByDescending(group => group.Key.Item2)
+                .Select(group => new Resolution
+                {
+                    Width = group.Key.Item1, Height = group.Key.Item2,
+                    RatesByOrientation = group.Where(mode => mode.Bits == current.Bits && mode.Frequency > 1)
+                        .ToLookup(mode => mode.Orientation, mode => mode.Frequency)
+                }).ToArray();
         }
 
         internal static Tuple<int, int> ToLandscape(DisplayMode mode)
@@ -117,17 +137,17 @@ namespace WinNTDE
             return mode.Orientation % 2 == 0 ? Tuple.Create(mode.Width, mode.Height) : Tuple.Create(mode.Height, mode.Width);
         }
 
-        internal static DisplayMode RequestedMode(DisplayMode current, Resolution resolution, int orientation)
+        internal static DisplayMode RequestedMode(DisplayMode current, Resolution resolution, int orientation, int frequency)
         {
-            int width = orientation % 2 == 0 ? resolution.Width : resolution.Height;
-            int height = orientation % 2 == 0 ? resolution.Height : resolution.Width;
-            if (current.Width == width && current.Height == height && current.Orientation == orientation) return current;
-
-            current.Width = width;
-            current.Height = height;
+            current.Width = orientation % 2 == 0 ? resolution.Width : resolution.Height;
+            current.Height = orientation % 2 == 0 ? resolution.Height : resolution.Width;
             current.Orientation = orientation;
-            // Let the driver select a supported refresh rate when changing resolution.
             current.Fields = DmWidth | DmHeight | DmOrientation;
+            if (frequency > 1)
+            {
+                current.Frequency = frequency;
+                current.Fields |= DmFrequency;
+            }
             return current;
         }
 

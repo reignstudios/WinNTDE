@@ -268,13 +268,37 @@ namespace WinNTDE
                     resolutions.FirstOrDefault(item => item.Width == landscape.Item1 && item.Height == landscape.Item2));
                 var orientation = AddChoice("Orientation", new[] { "Landscape", "Portrait", "Landscape (flipped)", "Portrait (flipped)" });
                 orientation.SelectedIndex = Math.Max(0, Math.Min(3, current.Orientation));
+                var refreshRate = AddChoice("Refresh rate", new object[0]);
+                Action updateRates = () =>
+                {
+                    var selected = resolution.SelectedItem as SystemSettings.Resolution;
+                    if (selected == null || orientation.SelectedIndex < 0) return;
+                    var rates = selected.RatesByOrientation[orientation.SelectedIndex]
+                        .Distinct().OrderByDescending(hz => hz).ToList();
+                    var previousRate = refreshRate.SelectedItem as SystemSettings.RefreshRate;
+                    int preferred = previousRate != null && rates.Contains(previousRate.Hertz) ? previousRate.Hertz : current.Frequency;
+                    if (!rates.Contains(preferred))
+                    {
+                        // Keep the driver's default when changing to a mode with different timings.
+                        preferred = 0;
+                        rates.Insert(0, preferred);
+                    }
+                    refreshRate.ItemsSource = rates.Select(hz => new SystemSettings.RefreshRate { Hertz = hz }).ToArray();
+                    refreshRate.SelectedIndex = rates.IndexOf(preferred);
+                    refreshRate.IsEnabled = rates.Count > 1;
+                };
+                resolution.SelectionChanged += (s, e) => updateRates();
+                orientation.SelectionChanged += (s, e) => updateRates();
+                updateRates();
                 AddButton("Apply display mode", () => DesktopFiles.Try(this, () =>
                 {
                     var selected = resolution.SelectedItem as SystemSettings.Resolution;
-                    if (selected == null) return;
+                    var rate = refreshRate.SelectedItem as SystemSettings.RefreshRate;
+                    if (selected == null || rate == null || orientation.SelectedIndex < 0) return;
                     var previous = SystemSettings.CurrentMode();
-                    var next = SystemSettings.RequestedMode(previous, selected, orientation.SelectedIndex);
-                    if (next.Width == previous.Width && next.Height == previous.Height && next.Orientation == previous.Orientation) return;
+                    var next = SystemSettings.RequestedMode(previous, selected, orientation.SelectedIndex, rate.Hertz);
+                    if (next.Width == previous.Width && next.Height == previous.Height &&
+                        next.Orientation == previous.Orientation && next.Frequency == previous.Frequency) return;
                     SystemSettings.ChangeDisplay(next, 2);
                     SystemSettings.ChangeDisplay(next, 0);
                     bool committed = false;
